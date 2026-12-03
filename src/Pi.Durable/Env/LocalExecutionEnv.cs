@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Pi.Chord.Context;
 
@@ -432,7 +433,8 @@ public sealed class LocalExecutionEnv : IExecutionEnv
 
     // ---------- Shell 发现与配置 ----------
 
-    private sealed record ShellConfig(string Shell, IReadOnlyList<string> Args, bool CommandTransportStdin = false);
+    // argv / stdin / env：Git Bash 等 Windows bash 把命令放进环境变量（见 1.8.0）。
+    private sealed record ShellConfig(string Shell, IReadOnlyList<string> Args, string? CommandTransport = null);
 
     /// <summary>
     /// 旧版 WSL 的 bash 垫片（<c>%SystemRoot%\System32\bash.exe</c> 或 <c>Sysnative\bash.exe</c>）：命令必须走 stdin
@@ -460,9 +462,34 @@ public sealed class LocalExecutionEnv : IExecutionEnv
             normalized, @"^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$");
     }
 
-    private static ShellConfig GetBashShellConfig(string shell) => IsLegacyWslBashPath(shell)
-        ? new ShellConfig(shell, new[] { "-s" }, CommandTransportStdin: true)
-        : new ShellConfig(shell, new[] { "-c" });
+    private const string ShellCommandEnvVar = "PI_BASH_COMMAND";
+
+    // Keep in sync with packages/coding-agent/src/utils/shell.ts.
+    // Windows bash（Git Bash / MSYS2 / Cygwin）用 Cygwin 运行库解析命令行，引号参数超过约 8 KB
+    // 会被截断、未加引号的参数按换行拆分（上游 #12340）；命令改走环境变量。runner 先 unset
+    // 再 eval，子进程不继承；首行共享以保持 $LINENO 与 bash -c 一致；`--` 防止以 - 开头的命令被当选项。
+    private const string WindowsEnvCommandRunner =
+        ": \"${PI_BASH_COMMAND?pi: the command was not passed in PI_BASH_COMMAND}\"; eval -- \"unset PI_BASH_COMMAND; $PI_BASH_COMMAND\"";
+
+    private static ShellConfig GetBashShellConfig(string shell)
+    {
+        if (IsLegacyWslBashPath(shell)) return new ShellConfig(shell, new[] { "-s" }, "stdin");
+        if (OperatingSystem.IsWindows() && IsWindowsBashPath(shell))
+        {
+            return new ShellConfig(shell, new[] { "-c", WindowsEnvCommandRunner }, "env");
+        }
+        return new ShellConfig(shell, new[] { "-c" });
+    }
+
+    /// <summary>Windows bash 可执行文件；WindowsApps 下的启动器会启动 WSL，收不到环境变量，保持 argv。</summary>
+    private static bool IsWindowsBashPath(string path)
+    {
+        var segments = path.Replace('/', '\\').ToLowerInvariant()
+            .Split('\\', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var name = segments.Count > 0 ? segments[^1] : "";
+        if (segments.Count > 0) segments.RemoveAt(segments.Count - 1);
+        return (name == "bash.exe" || name == "bash") && !segments.Contains("windowsapps");
+    }
 
     private static async Task<bool> PathExistsAsync(string path) =>
         await Task.Run(() => FileStat.Lstat(path) is not null).ConfigureAwait(false);
@@ -824,6 +851,95 @@ public sealed class LocalExecutionEnv : IExecutionEnv
         }
     }
 
+    public async Task<Result<Unit, FileError>> FlushDirAsync(string path, Context context)
+    {
+        var resolved = ResolvePath(Cwd, path);
+        if (AbortResult<Unit>(context, resolved) is { } aborted) return aborted;
+        if (!Directory.Exists(resolved))
+        {
+            return Result<Unit, FileError>.Err(
+                new FileError(FileErrorCode.NotDirectory, "Not a directory", resolved));
+        }
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                // Windows 只有可写句柄才能 flush，且打开目录需要 FILE_FLAG_BACKUP_SEMANTICS。
+                using var handle = CreateFileW(
+                    resolved, GenericRead | GenericWrite, FileShareAll, IntPtr.Zero, OpenExisting,
+                    FileFlagBackupSemantics, IntPtr.Zero);
+                if (handle.IsInvalid)
+                {
+                    throw new IOException(
+                        $"FlushFileBuffers could not open {resolved}",
+                        new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error()));
+                }
+                if (!FlushFileBuffers(handle))
+                {
+                    throw new IOException(
+                        $"FlushFileBuffers failed for {resolved}",
+                        new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error()));
+                }
+            }
+            else
+            {
+                // POSIX 只以只读打开目录；O_DIRECTORY 让非目录在 open 时就被拒绝（FIFO 否则会阻塞）。
+                var directoryFlag = OperatingSystem.IsLinux() ? 0x10000
+                    : OperatingSystem.IsMacOS() ? 0x100000
+                    : 0x20000; // FreeBSD
+                var fd = PosixOpen(resolved, PosixReadOnly | directoryFlag);
+                if (fd < 0)
+                {
+                    throw new IOException(
+                        $"open failed for {resolved}",
+                        new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error()));
+                }
+                try
+                {
+                    if (PosixFsync(fd) != 0)
+                    {
+                        throw new IOException(
+                            $"fsync failed for {resolved}",
+                            new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error()));
+                    }
+                }
+                finally
+                {
+                    PosixClose(fd);
+                }
+            }
+            return AbortResult<Unit>(context, resolved) ?? Result<Unit, FileError>.Ok(Unit.Value);
+        }
+        catch (Exception error)
+        {
+            return Result<Unit, FileError>.Err(ToFileError(error, resolved));
+        }
+    }
+
+    private const uint GenericRead = 0x80000000;
+    private const uint GenericWrite = 0x40000000;
+    private const uint FileShareAll = 0x00000007;
+    private const uint OpenExisting = 3;
+    private const uint FileFlagBackupSemantics = 0x02000000;
+    private const int PosixReadOnly = 0;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+        string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes,
+        uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool FlushFileBuffers(Microsoft.Win32.SafeHandles.SafeFileHandle handle);
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "open")]
+    private static extern int PosixOpen(string path, int flags);
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "fsync")]
+    private static extern int PosixFsync(int fd);
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "close")]
+    private static extern int PosixClose(int fd);
+
     public async Task<Result<Unit, FileError>> RenameFileAsync(string sourcePath, string destinationPath, Context context)
     {
         var source = ResolvePath(Cwd, sourcePath);
@@ -1101,14 +1217,17 @@ public sealed class LocalExecutionEnv : IExecutionEnv
         string program;
         IReadOnlyList<string> args;
         string? stdinCommand;
+        string? envCommand = null;
         if (command.IsString)
         {
             var shellConfig = await GetShellConfigAsync(_shellPath).ConfigureAwait(false);
             if (!shellConfig.IsOk) return Result<ShellExecResult, ExecutionError>.Err(shellConfig.Error);
             var config = shellConfig.Value;
+            var transport = config.CommandTransport ?? "argv";
             program = config.Shell;
-            args = config.CommandTransportStdin ? config.Args : config.Args.Append(command.Line!).ToArray();
-            stdinCommand = config.CommandTransportStdin ? command.Line : null;
+            args = transport == "argv" ? config.Args.Append(command.Line!).ToArray() : config.Args;
+            stdinCommand = transport == "stdin" ? command.Line : null;
+            envCommand = transport == "env" ? command.Line : null;
         }
         else
         {
@@ -1144,6 +1263,14 @@ public sealed class LocalExecutionEnv : IExecutionEnv
             };
             foreach (var arg in args) startInfo.ArgumentList.Add(arg);
             var extraEnv = options?.Env;
+            if (envCommand is not null)
+            {
+                var withCommand = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (extraEnv is not null)
+                    foreach (var (key, value) in extraEnv) withCommand[key] = value;
+                withCommand[ShellCommandEnvVar] = envCommand;
+                extraEnv = withCommand;
+            }
             if (options is { InheritEnv: false })
             {
                 startInfo.EnvironmentVariables.Clear();

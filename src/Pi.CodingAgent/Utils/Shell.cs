@@ -11,6 +11,20 @@ namespace Pi.CodingAgent.Utils;
 /// </param>
 public sealed record ShellConfig(string Shell, IReadOnlyList<string> Args, string? CommandTransport = null);
 
+/// <summary>Environment variable carrying the command for <c>commandTransport: "env"</c> shells.</summary>
+public static class ShellCommandTransport
+{
+    public const string EnvVar = "PI_BASH_COMMAND";
+
+    /// <summary>
+    /// Windows bash（Git Bash / MSYS2 / Cygwin）用 Cygwin 运行库解析命令行，引号参数超过约 8 KB
+    /// 会被静默截断、未加引号的参数会按换行拆分（上游 #12340）；因此命令改走环境变量，
+    /// runner 先 unset 再 eval，子进程不会继承它。首行共享以保持 $LINENO 与 bash -c 一致。
+    /// </summary>
+    public const string Runner =
+        ": \"${PI_BASH_COMMAND?pi: the command was not passed in PI_BASH_COMMAND}\"; eval -- \"unset PI_BASH_COMMAND; $PI_BASH_COMMAND\"";
+}
+
 /// <summary>Port of <c>utils/shell.ts</c>: shell discovery, a sanitised environment, and process-tree kills.</summary>
 public static partial class Shell
 {
@@ -65,10 +79,27 @@ public static partial class Shell
     [GeneratedRegex(@"^[a-z]:[\\/]", RegexOptions.IgnoreCase)]
     private static partial Regex DriveQualifiedRegex();
 
-    private static ShellConfig GetBashShellConfig(string shell) =>
-        IsLegacyWslBashPath(shell)
-            ? new ShellConfig(shell, ["-s"], "stdin")
-            : new ShellConfig(shell, ["-c"]);
+    private static ShellConfig GetBashShellConfig(string shell)
+    {
+        if (IsLegacyWslBashPath(shell)) return new ShellConfig(shell, ["-s"], "stdin");
+        if (NodePath.IsWindows && IsWindowsBashPath(shell))
+        {
+            return new ShellConfig(shell, ["-c", ShellCommandTransport.Runner], "env");
+        }
+        return new ShellConfig(shell, ["-c"]);
+    }
+
+    /// <summary>
+    /// Windows bash 可执行文件；WindowsApps 下的启动器（bash.exe 别名及其包目录）会启动 WSL，
+    /// 收不到 Windows 环境变量，因而保持 argv 传输。
+    /// </summary>
+    internal static bool IsWindowsBashPath(string path)
+    {
+        var segments = path.Replace('/', '\\').ToLowerInvariant().Split('\\', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var name = segments.Count > 0 ? segments[^1] : "";
+        if (segments.Count > 0) segments.RemoveAt(segments.Count - 1);
+        return (name == "bash.exe" || name == "bash") && !segments.Contains("windowsapps");
+    }
 
     /// <summary>
     /// Find an executable on <c>PATH</c>. Windows uses <c>where</c> and verifies the file exists, because

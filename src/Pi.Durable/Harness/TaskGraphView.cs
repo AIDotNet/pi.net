@@ -232,13 +232,15 @@ public sealed class TaskGraphView
     public async Task<Observation<IReadOnlyDictionary<string, object?>>> ObserveAsync(
         ISessionObserver<IReadOnlyDictionary<string, object?>> observer, Context context)
     {
-        IReadOnlyDictionary<string, object?>? value = null;
+        IReadOnlyDictionary<string, object?> value = null!;
+        // 错误回调在别处创建：它只捕获视图，不与方法作用域共享闭包，
+        // 观察者生命周期内的引用不会连同捕获的修订一起留住（上游 ERNDL-1289）。
+        var report = ReportError();
         var (guarded, detach) = await AttachAsync(
             (current, release) =>
             {
                 value = current;
-                return new GuardedObserver<IReadOnlyDictionary<string, object?>>(
-                    observer, release, error => _session.Report(error));
+                return new GuardedObserver<IReadOnlyDictionary<string, object?>>(observer, release, report);
             },
             context).ConfigureAwait(false);
         try
@@ -251,8 +253,10 @@ public sealed class TaskGraphView
             throw;
         }
 
-        return new Observation<IReadOnlyDictionary<string, object?>>(value!, detach);
+        return new Observation<IReadOnlyDictionary<string, object?>>(value, detach);
     }
+
+    private Action<Exception> ReportError() => error => _session.Report(error);
 
     /// <summary>从当前修订创建观察者并注册，原子地在 Session 线上。对应 TS 私有 <c>#attach</c>。</summary>
     private async Task<(T Observer, Action Detach)> AttachAsync<T>(

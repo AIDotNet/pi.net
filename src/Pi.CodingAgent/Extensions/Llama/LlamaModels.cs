@@ -59,6 +59,14 @@ public sealed record LlamaModelInfo(JsonObject Raw)
         ? parsed
         : null;
 
+    /// <summary>
+    /// The TS <c>model.context_length</c>：router 报告的训练上下文长度（未加载的模型没有 <c>meta</c>）。
+    /// </summary>
+    public double? ContextLength => Raw["context_length"] is JsonValue context
+        && context.TryGetValue<double>(out var parsed)
+        ? parsed
+        : null;
+
     /// <summary>The TS <c>model.meta.n_ctx_train</c> (the model's training context window).</summary>
     public double? MetaNCtxTrain => Raw["meta"]?["n_ctx_train"] is JsonValue value && value.TryGetValue<double>(out var parsed)
         ? parsed

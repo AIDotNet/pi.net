@@ -814,6 +814,10 @@
       __pi_call("appendEntry", { customType: String(customType), data: data });
     };
 
+    api.appendUsage = function (record) {
+      __pi_call("appendUsage", record);
+    };
+
     api.setSessionName = function (name) {
       __pi_call("setSessionName", { name: String(name) });
     };

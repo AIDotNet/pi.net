@@ -352,6 +352,39 @@ public static class OpenAiCompletions
         };
     }
 
+    /// <summary>
+    /// 校验流式 reasoning_details 增量：signature-only 的 reasoning.text 增量把 text 归一为 ""。
+    /// 对应 TS <c>parseOpenAIReasoningDetail</c>。
+    /// </summary>
+    private static JsonObject? ParseReasoningDetail(JsonNode? detail)
+    {
+        if (detail is not JsonObject candidate) return null;
+        if (IsReasoningDetail(candidate)) return candidate;
+        if (candidate.Str("type") == "reasoning.text"
+            && (candidate["text"] is null)
+            && candidate.Str("signature") is { Length: > 0 }
+            && HasValidCommonReasoningDetailFields(candidate))
+        {
+            var copy = (JsonObject)candidate.DeepClone();
+            copy["text"] = "";
+            return copy;
+        }
+        return null;
+    }
+
+    /// <summary>流式 reasoning_details 条目的公共字段校验。对应 TS <c>hasValidCommonReasoningDetailFields</c>。</summary>
+    private static bool HasValidCommonReasoningDetailFields(JsonObject candidate)
+    {
+        if (candidate.TryGetPropertyValue("id", out var id) && id is not null && !IsJsonString(id, out _)) return false;
+        if (candidate.TryGetPropertyValue("format", out var format) && !IsJsonString(format, out _)) return false;
+        if (candidate.TryGetPropertyValue("index", out var index)
+            && !(index is JsonValue number && number.TryGetValue<double>(out _)))
+        {
+            return false;
+        }
+        return true;
+    }
+
     private static List<JsonObject>? ParseReasoningDetails(string? signature)
     {
         if (string.IsNullOrEmpty(signature)) return null;
@@ -403,7 +436,11 @@ public static class OpenAiCompletions
     {
         var last = details.Count > 0 ? details[^1] : null;
         var detailType = detail.Str("type");
-        if (detailType == "reasoning.text" && last?.Str("type") == "reasoning.text")
+        // 同一 index 的增量为同一逻辑条目；不同 index 或 index 缺失的相邻条目各自独立（上游 #12615）。
+        var sameIndex = last is not null
+            && (detail["index"] is null || last["index"] is null
+                || detail["index"]!.ToJsonString() == last["index"]!.ToJsonString());
+        if (last is not null && sameIndex && detailType == "reasoning.text" && last.Str("type") == "reasoning.text")
         {
             last["text"] = (last.Str("text") ?? "") + (detail.Str("text") ?? "");
             if (string.IsNullOrEmpty(last.Str("signature")) && detail.Str("signature") is { } signature)
@@ -413,7 +450,7 @@ public static class OpenAiCompletions
             FillMissingReasoningDetailFields(last, detail);
             return;
         }
-        if (detailType == "reasoning.summary" && last?.Str("type") == "reasoning.summary")
+        if (last is not null && sameIndex && detailType == "reasoning.summary" && last.Str("type") == "reasoning.summary")
         {
             last["summary"] = (last.Str("summary") ?? "") + (detail.Str("summary") ?? "");
             FillMissingReasoningDetailFields(last, detail);
@@ -1405,6 +1442,49 @@ public static class OpenAiCompletions
     /// <summary>旧版 finish_reason 映射入口。</summary>
     public static StopReason MapFinishReason(string finish) => MapStopReason(finish);
 
+    /// <summary>OpenRouter 的 native_finish_reason（上游自己的结束原因）。对应 TS <c>readOpenRouterNativeFinishReason</c>。</summary>
+    private static string? ReadOpenRouterNativeFinishReason(JsonObject choice)
+        => choice.Str("native_finish_reason") is { Length: > 0 } native ? native : null;
+
+    /// <summary>
+    /// 记录与 finish_reason 不同的 native_finish_reason：rawStopReason 变
+    /// <c>stop.MALFORMED_RESPONSE</c>，错误消息追加 native 原因。对应 TS
+    /// <c>applyOpenRouterNativeFinishReason</c>。
+    /// </summary>
+    private static void ApplyOpenRouterNativeFinishReason(
+        OpenAiResponsesShared.MutableAssistantMessage output, string finishReason, string nativeReason)
+    {
+        if (nativeReason == finishReason) return;
+        output.RawStopReason = $"{finishReason}.{nativeReason}";
+        if (output.StopReason == StopReason.Error && !string.IsNullOrEmpty(output.ErrorMessage))
+        {
+            output.ErrorMessage += $" (native_finish_reason: {nativeReason})";
+        }
+    }
+
+    /// <summary>
+    /// OpenRouter 的 <c>stop</c> + native <c>MALFORMED_RESPONSE</c> 且没有可见输出时改成可重试错误。
+    /// 对应 TS <c>flagOpenRouterEmptyStop</c>（v1.8.0 收窄为只匹配 MALFORMED_RESPONSE）。
+    /// </summary>
+    private static void FlagOpenRouterEmptyStop(
+        OpenAiResponsesShared.MutableAssistantMessage output, string nativeReason)
+    {
+        if (output.StopReason != StopReason.Stop
+            || !nativeReason.Equals("malformed_response", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        var hasVisibleOutput = output.Content.Any(block => block switch
+        {
+            ToolCallContent => true,
+            TextContent text => text.Text.Trim().Length > 0,
+            _ => false,
+        });
+        if (hasVisibleOutput) return;
+        output.StopReason = StopReason.Error;
+        output.ErrorMessage = $"OpenRouter returned an empty response (native_finish_reason: {nativeReason})";
+    }
+
     // ---------------------------------------------------------------------
     // 流式实现
     // ---------------------------------------------------------------------
@@ -1857,6 +1937,7 @@ public static class OpenAiCompletions
                     signal, cancellationToken);
 
                 var hasFinishReason = false;
+                string? nativeFinishReason = null;
 
                 await foreach (var sse in AiSse.EventsAsync(contentStream, lifetime.Token).ConfigureAwait(false))
                 {
@@ -1903,6 +1984,7 @@ public static class OpenAiCompletions
 
                     if (choice.Str("finish_reason") is { Length: > 0 } finishReason)
                     {
+                        nativeFinishReason = ReadOpenRouterNativeFinishReason(choice) ?? nativeFinishReason;
                         output.RawStopReason = finishReason;
                         var mapped = MapStopReasonDetailed(finishReason);
                         output.StopReason = mapped.StopReason;
@@ -1947,10 +2029,9 @@ public static class OpenAiCompletions
 
                     if (delta["reasoning_details"] is JsonArray reasoningDetails)
                     {
-                        foreach (var detail in reasoningDetails)
+                        foreach (var rawDetail in reasoningDetails)
                         {
-                            if (detail is not JsonObject reasoningDetail
-                                || !IsReasoningDetail(reasoningDetail))
+                            if (ParseReasoningDetail(rawDetail) is not { } reasoningDetail)
                             {
                                 continue;
                             }
@@ -2013,6 +2094,12 @@ public static class OpenAiCompletions
                 foreach (var block in blocks)
                 {
                     FinishBlock(block);
+                }
+
+                if (OpenRouterCost.IsOpenRouterModel(model) && nativeFinishReason is { Length: > 0 } native)
+                {
+                    ApplyOpenRouterNativeFinishReason(output, output.RawStopReason ?? "", native);
+                    FlagOpenRouterEmptyStop(output, native);
                 }
 
                 if (signal.IsCancellationRequested || cancellationToken.IsCancellationRequested)

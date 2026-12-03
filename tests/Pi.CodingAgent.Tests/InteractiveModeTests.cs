@@ -2134,9 +2134,9 @@ public sealed class InteractiveModeTests : SelectorTestFixture, IDisposable
         await mode.CompleteProviderAuthenticationForTestsAsync(
             "llama.cpp", "llama.cpp", CredentialKind.ApiKey, UnknownModel());
 
-        // llama.cpp 分支优先于默认模型表：有已加载模型时的指引文案；且不改动当前模型。
+        // llama.cpp 分支优先于默认模型表：有可用模型时给出状态指引（v1.8.0 文案）；且不改动当前模型。
         var rendered = AnsiText.StripAnsi(RenderChat(mode, 120));
-        Assert.Contains("Use /model to select a loaded llama.cpp model", rendered);
+        Assert.Contains("Use /model to select a llama.cpp model.", rendered);
         Assert.Equal("stub-chat", host.Session.Model?.Id);
     }
 

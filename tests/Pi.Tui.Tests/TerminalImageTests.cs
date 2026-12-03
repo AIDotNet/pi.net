@@ -689,9 +689,10 @@ public class TerminalImageCapabilityTests
             Assert.False(caps.TrueColor);
         }
 
+        // v1.8.0：screen 会丢 24 位色，继承的 COLORTERM 不能说明什么；只有 -direct 后缀算真彩色。
         using (new EnvScope(("TERM", "screen-256color"), ("COLORTERM", "truecolor")))
         {
-            Assert.True(TerminalImage.DetectCapabilities(() => true).TrueColor);
+            Assert.False(TerminalImage.DetectCapabilities(() => true).TrueColor);
         }
 
         // A "-direct" TERM suffix is itself a truecolor hint.

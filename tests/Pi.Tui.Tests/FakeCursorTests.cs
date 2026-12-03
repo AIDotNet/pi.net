@@ -41,6 +41,8 @@ public class FakeCursorTests
         var tui = new TuiMainScreen(terminal);
         var input = new Input();
         input.SetValue("abc");
+        // SetValue 现在把光标放到末尾；本用例关心的是光标绘制位置，显式放回开头。
+        input.Cursor = 0;
         tui.AddChild(input);
         tui.SetFocus(input);
         tui.RenderNow();
@@ -63,6 +65,7 @@ public class FakeCursorTests
         var tui = new TuiMainScreen(terminal, showHardwareCursor: true);
         var input = new Input();
         input.SetValue("abc");
+        input.Cursor = 0;
         tui.AddChild(input);
         tui.RenderNow();
 

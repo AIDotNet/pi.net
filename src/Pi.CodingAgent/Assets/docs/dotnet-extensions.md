@@ -30,7 +30,7 @@ What the host provides:
 | `@earendil-works/pi-ai` | `Type` (TypeBox-shaped schemas), `StringEnum`, `uuidv7`, `Value` |
 | `@earendil-works/pi-coding-agent` | `defineTool`, `getAgentDir`, `withFileMutationQueue`, `keyHint`, `CONFIG_DIR_NAME`, `truncateHead` / `truncateTail` / `formatSize`, `create*Tool(Definition)` |
 | `@earendil-works/pi-tui` | `Text`, `Box`, `Container`, `Spacer`, `SettingsList`, `matchesKey`, `Key`, `visibleWidth`, `truncateToWidth` |
-| `pi` API | tools, commands, shortcuts, flags, `on()`, `exec`, `sendMessage`, `sendUserMessage`, `appendEntry`, session name/label, active tools, settings, model + thinking level, `pi.events` |
+| `pi` API | tools, commands, shortcuts, flags, `on()`, `exec`, `sendMessage`, `sendUserMessage`, `appendEntry`, `appendUsage`, session name/label, active tools, settings, model + thinking level, `pi.events` |
 | `ctx` | `cwd`, `mode`, `hasUI`, `model`, `thinkingLevel`, `sessionManager`, `ui.*` (notify / select / confirm / input / editor / status / widget), command-context session actions |
 
 Not bridged yet, and how each behaves:

@@ -69,29 +69,85 @@ public partial class AgentSession
         // 上游 1.5.1 #9155：异步预检（input 处理器 / 鉴权）期间占位，避免树导航与之重叠。
         // StartRunAsync 会同步把 run 标记为 active，故预检结束与 run 开始之间没有空隙。
         _promptPreflightCount++;
-        ExtensionEvent.BeforeAgentStartTrigger.User? trigger;
+        (string Text, IReadOnlyList<ImageContent>? Images)? prepared;
         try
         {
-            trigger = await PreparePromptAsync(text, options, expandPromptTemplates, preflightResult)
+            prepared = await PreparePromptAsync(text, options, expandPromptTemplates, preflightResult)
                 .ConfigureAwait(false);
+            if (prepared is null) return;
+            // 流式期间发来的提示词排队进当前运行，不要求模型与凭据。
+            if (IsStreaming)
+            {
+                await QueuePromptAsync(prepared.Value.Text, prepared.Value.Images, options).ConfigureAwait(false);
+                return;
+            }
+            await ValidateModelAndAuthAsync().ConfigureAwait(false);
         }
         finally
         {
             _promptPreflightCount--;
         }
 
-        if (trigger is not null)
+        // 再查一次：上面的 await 会让出，同一 tick 里另一条 prompt 可能已经启动运行（上游 #12186）。
+        // 启动第二次运行会在 before_agent_start 之后于 agent.prompt() 失败，且 nextTurn 消息已被消费。
+        // 这里与 StartRunAsync 标记运行为 active 之间没有 await，所以只有一条 prompt 能启动。
+        if (IsStreaming)
         {
-            await StartRunAsync(trigger, ()
-                => preflightResult?.Invoke(PromptDisposition.Started)).ConfigureAwait(false);
+            await QueuePromptAsync(prepared.Value.Text, prepared.Value.Images, options).ConfigureAwait(false);
+            return;
         }
+
+        await StartRunAsync(
+            new ExtensionEvent.BeforeAgentStartTrigger.User(prepared.Value.Text, prepared.Value.Images),
+            () => preflightResult?.Invoke(PromptDisposition.Started)).ConfigureAwait(false);
+    }
+
+    /// <summary>按 <c>streamingBehavior</c> 把展开后的提示词排进当前运行；没有该选项时抛错。</summary>
+    private async Task QueuePromptAsync(
+        string text, IReadOnlyList<ImageContent>? images, PromptOptions? options)
+    {
+        if (options?.StreamingBehavior is null)
+        {
+            throw new InvalidOperationException(
+                "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
+        }
+        if (options.StreamingBehavior == "followUp")
+        {
+            await QueueFollowUpAsync(text, images).ConfigureAwait(false);
+        }
+        else
+        {
+            await QueueSteerAsync(text, images).ConfigureAwait(false);
+        }
+        options.PreflightResult?.Invoke(PromptDisposition.Queued);
+    }
+
+    /// <summary>没有选中模型或其 provider 没有可用凭据时抛错。</summary>
+    private async Task ValidateModelAndAuthAsync()
+    {
+        var model = Model;
+        if (model is null)
+        {
+            throw new InvalidOperationException(AuthGuidance.FormatNoModelSelectedMessage());
+        }
+        var hasConfiguredAuth = _modelRuntime.HasConfiguredAuth(model.Provider)
+            || await _modelRuntime.CheckAuthAsync(model.Provider).ConfigureAwait(false) is not null;
+        if (hasConfiguredAuth) return;
+        if (_modelRuntime.IsUsingOAuth(model.Provider))
+        {
+            throw new InvalidOperationException(
+                $"Authentication failed for \"{model.Provider}\". "
+                + "Credentials may have expired or network is unavailable. "
+                + $"Run '/login {model.Provider}' to re-authenticate.");
+        }
+        throw new InvalidOperationException(AuthGuidance.FormatNoApiKeyFoundMessage(model.Provider));
     }
 
     /// <summary>
     /// 上游 1.5.1 #9155 的 <c>_preparePrompt</c>：input 事件 → skill/模板展开 → 流式中排队 →
     /// 模型/鉴权校验，返回 run 触发器；被处理或排队时返回 <c>null</c>（并上报处置）。
     /// </summary>
-    private async Task<ExtensionEvent.BeforeAgentStartTrigger.User?> PreparePromptAsync(
+    private async Task<(string Text, IReadOnlyList<ImageContent>? Images)?> PreparePromptAsync(
         string text,
         PromptOptions? options,
         bool expandPromptTemplates,
@@ -119,49 +175,7 @@ public partial class AgentSession
             expandedText = PromptTemplatesApi.ExpandPromptTemplate(expandedText, [.. PromptTemplates]);
         }
 
-        if (IsStreaming)
-        {
-            if (options?.StreamingBehavior is null)
-            {
-                throw new InvalidOperationException(
-                    "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
-            }
-
-            if (options.StreamingBehavior == "followUp")
-            {
-                await QueueFollowUpAsync(expandedText, currentImages).ConfigureAwait(false);
-            }
-            else
-            {
-                await QueueSteerAsync(expandedText, currentImages).ConfigureAwait(false);
-            }
-
-            preflightResult?.Invoke(PromptDisposition.Queued);
-            return null;
-        }
-
-        var model = Model;
-        if (model is null)
-        {
-            throw new InvalidOperationException(AuthGuidance.FormatNoModelSelectedMessage());
-        }
-
-        var hasConfiguredAuth = _modelRuntime.HasConfiguredAuth(model.Provider)
-            || await _modelRuntime.CheckAuthAsync(model.Provider).ConfigureAwait(false) is not null;
-        if (!hasConfiguredAuth)
-        {
-            if (_modelRuntime.IsUsingOAuth(model.Provider))
-            {
-                throw new InvalidOperationException(
-                    $"Authentication failed for \"{model.Provider}\". "
-                    + "Credentials may have expired or network is unavailable. "
-                    + $"Run '/login {model.Provider}' to re-authenticate.");
-            }
-
-            throw new InvalidOperationException(AuthGuidance.FormatNoApiKeyFoundMessage(model.Provider));
-        }
-
-        return new ExtensionEvent.BeforeAgentStartTrigger.User(expandedText, currentImages);
+        return (expandedText, currentImages);
     }
 
     /// <summary>

@@ -925,6 +925,9 @@ public static partial class Keys
 
     private const int KittyPrintableAllowedModifiers = ModShift | LockMask;
 
+    private static bool IsControlCodepoint(int codepoint)
+        => codepoint < 32 || codepoint == 0x7f || (codepoint >= 0x80 && codepoint <= 0x9f);
+
     /// <summary>Decode a Kitty CSI-u sequence into a printable character, if applicable.</summary>
     public static string? DecodeKittyPrintable(string data)
     {
@@ -959,7 +962,8 @@ public static partial class Keys
             effectiveCodepoint = sk;
         }
         effectiveCodepoint = NormalizeKittyFunctionalCodepoint(effectiveCodepoint);
-        if (effectiveCodepoint < 32)
+        // 丢弃控制字符（C0、DEL、C1）。
+        if (IsControlCodepoint(effectiveCodepoint))
         {
             return null;
         }
@@ -991,7 +995,7 @@ public static partial class Keys
         {
             return null;
         }
-        if (p.Codepoint < 32)
+        if (IsControlCodepoint(p.Codepoint))
         {
             return null;
         }

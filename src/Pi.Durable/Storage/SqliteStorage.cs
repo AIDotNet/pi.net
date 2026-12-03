@@ -193,6 +193,7 @@ public sealed class SqliteStorage : IStorage, IAsyncDisposable
         IReadOnlyDictionary<string, object?>? cursor = null)
         => EnqueueAsync(async () =>
         {
+            if (query?.Kind is { } taskKind) DurableIds.CheckIdentity(DurableIds.Identity.TaskKind, taskKind);
             var start = StorageScan.Start(query?.Order, cursor, ScanOrder.Ascending);
             var scan = ScanCondition(start);
             var clauses = new List<string> { scan.Clause };
@@ -205,7 +206,7 @@ public sealed class SqliteStorage : IStorage, IAsyncDisposable
             if (query?.Kind is { } kind)
             {
                 clauses.Add("kind = ?");
-                parameters.Add(SqliteStorageJson.EncodeIndexedString(kind));
+                parameters.Add(kind);
             }
             if (query?.Status is { } status)
             {
@@ -276,17 +277,21 @@ public sealed class SqliteStorage : IStorage, IAsyncDisposable
     public Task<SubmissionRecord?> GetSubmissionByRequestAsync(ConversationId conversationId, string requestId)
         => EnqueueAsync(async () =>
         {
+            DurableIds.CheckIdentity(DurableIds.Identity.RequestId, requestId);
             var row = await new SqliteCommandExecutor(_connection).GetAsync(
                 "SELECT record FROM submissions WHERE conversation_id = ? AND request_id = ?",
                 reader => new JsonRow(reader.GetString(0)),
-                values: [conversationId.Value, SqliteStorageJson.EncodeIndexedString(requestId)])
+                values: [conversationId.Value, requestId])
                 .ConfigureAwait(false);
             return row is null ? null : SqliteStorageJson.Deserialize<SubmissionRecord>(row.Record);
         });
 
     /// <inheritdoc />
     public Task<DocumentRecord?> FindDocumentAsync(DocumentAddress address, DocumentPoint at)
-        => EnqueueAsync(() => FindDocumentCoreAsync(new SqliteCommandExecutor(_connection), address, at));
+    {
+        DurableIds.CheckDocumentAddress(address.Kind, address.Key);
+        return EnqueueAsync(() => FindDocumentCoreAsync(new SqliteCommandExecutor(_connection), address, at));
+    }
 
     /// <inheritdoc />
     public Task<StoredDocument?> GetDocumentAsync(DocumentId id, DocumentPoint at)
@@ -301,13 +306,14 @@ public sealed class SqliteStorage : IStorage, IAsyncDisposable
         IReadOnlyDictionary<string, object?>? cursor = null)
         => EnqueueAsync(async () =>
         {
+            if (query.Kind is { } documentKind) DurableIds.CheckIdentity(DurableIds.Identity.DocumentKind, documentKind);
             var scope = GetScopeColumns(query.Scope);
             var clauses = new List<string> { "scope_kind = ?", "owner_id = ?", "id > ?" };
             var parameters = new List<object?> { scope.Kind, scope.OwnerId, StorageScan.CursorAfter(cursor) ?? -1 };
             if (query.Kind is { } kind)
             {
                 clauses.Add("kind = ?");
-                parameters.Add(SqliteStorageJson.EncodeIndexedString(kind));
+                parameters.Add(kind);
             }
             if (query.At is DocumentPoint.Current)
             {
@@ -896,7 +902,7 @@ public sealed class SqliteStorage : IStorage, IAsyncDisposable
                     cancellationToken,
                     task.Value.Id.Value,
                     task.Value.ConversationId.Value,
-                    SqliteStorageJson.EncodeIndexedString(task.Value.Kind),
+                    task.Value.Kind,
                     EnumWireName(task.Value.State.Status),
                     task.Value.AbortRequested ? 1 : 0,
                     task.Value.Background ? 1 : 0,
@@ -915,7 +921,7 @@ public sealed class SqliteStorage : IStorage, IAsyncDisposable
                     submission.Value.ConversationId.Value,
                     submission.Value.RequestId is null
                         ? null
-                        : SqliteStorageJson.EncodeIndexedString(submission.Value.RequestId),
+                        : submission.Value.RequestId,
                     EnumWireName(StatusOf(submission.Value)),
                     SqliteStorageJson.Serialize(submission.Value)).ConfigureAwait(false);
                 break;
@@ -1237,11 +1243,11 @@ public sealed class SqliteStorage : IStorage, IAsyncDisposable
     {
         var columns = GetScopeColumns(scope);
         return new AddressParts(
-            SqliteStorageJson.EncodeIndexedString(kind),
+            kind,
             columns.Kind,
             columns.OwnerId,
             key is null ? 0 : 1,
-            SqliteStorageJson.EncodeIndexedString(key ?? ""));
+            key ?? "");
     }
 
     private static bool IsCurrentOnly(DocumentRecord record)

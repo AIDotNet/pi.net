@@ -15,7 +15,9 @@ public static partial class Wsl
     public static bool IsWSL(Func<string, string?>? env = null)
     {
         var lookup = env ?? Environment.GetEnvironmentVariable;
-        if (!string.IsNullOrEmpty(lookup("WSL_DISTRO_NAME")) || !string.IsNullOrEmpty(lookup("WSLENV")))
+        // 所有 WSL 检查共用一个判定；没有 WSL 环境变量的终端（systemd 用户服务启动的 shell）
+        // 也通过 /proc/version 识别（上游 1.8.0）。
+        if (!string.IsNullOrEmpty(lookup("WSL_DISTRO_NAME")) || !string.IsNullOrEmpty(lookup("WSL_INTEROP")))
         {
             return true;
         }

@@ -225,13 +225,16 @@ public sealed class ConversationViews
         Context context,
         ConversationWindow? window = null)
     {
-        ConversationView? value = null;
+        ConversationView value = null!;
+        // 错误回调在别处创建：它只捕获视图，不与方法作用域共享闭包，
+        // 观察者生命周期内的引用不会连同捕获的修订一起留住（上游 ERNDL-1289）。
+        var report = ReportError();
         var (guarded, detach) = await AttachAsync(
             id,
             (current, release) =>
             {
                 value = current;
-                return new GuardedObserver<ConversationView>(observer, release, error => _session.Report(error));
+                return new GuardedObserver<ConversationView>(observer, release, report);
             },
             context,
             window).ConfigureAwait(false);
@@ -245,8 +248,10 @@ public sealed class ConversationViews
             throw;
         }
 
-        return new Observation<ConversationView>(value!, detach);
+        return new Observation<ConversationView>(value, detach);
     }
+
+    private Action<Exception> ReportError() => error => _session.Report(error);
 
     /// <summary>
     /// 注册一个观察者，原子地在 Session 线上：它看到之后的每次发布而非更早的。<paramref name="create"/> 可读已提交

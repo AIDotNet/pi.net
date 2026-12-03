@@ -59,7 +59,7 @@ public class ProviderFactoriesTests
     {
         var anthropic = Anthropic.Provider();
         Assert.Equal("https://api.anthropic.com", anthropic.BaseUrl);
-        Assert.Equal("anthropic-messages", anthropic.GetModels().First(m => m.Id == "claude-sonnet-4-5").Api);
+        Assert.Equal("anthropic-messages", anthropic.GetModels().First(m => m.Id == "claude-sonnet-4-6").Api);
         Assert.NotNull(anthropic.Auth!.OAuth);
 
         var google = Google.Provider();

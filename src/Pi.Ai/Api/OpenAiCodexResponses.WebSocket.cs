@@ -408,6 +408,9 @@ public static partial class OpenAiCodexResponses
         var rest = (JsonObject)body.DeepClone();
         rest.Remove("input");
         rest.Remove("previous_response_id");
+        // max_output_tokens 只限制新响应：上下文增长时按上下文窗口夹取的该值会变，
+        // OpenAI 会把变化的限制套到被续写的响应上（上游 #12444）。
+        rest.Remove("max_output_tokens");
         return rest;
     }
 

@@ -571,6 +571,10 @@ public sealed class Transaction : ITx
     public Task<SubmissionRecord> CreateSubmissionAsync(SubmissionCreate create)
         => WriteAsync(async () =>
         {
+            if (create is { RequestId: { } requestId })
+            {
+                DurableIds.CheckIdentity(DurableIds.Identity.RequestId, requestId);
+            }
             await RequireConversationAsync(create.ConversationId).ConfigureAwait(false);
             AssertOpen();
             var id = await _host.Storage.MintIdAsync<SubmissionId>().ConfigureAwait(false);

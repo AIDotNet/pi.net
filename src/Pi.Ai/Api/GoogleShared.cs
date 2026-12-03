@@ -83,9 +83,10 @@ public static class GoogleShared
     public static string? RetainThoughtSignature(string? existing, string? incoming)
         => !string.IsNullOrEmpty(incoming) ? incoming : existing;
 
-    // thought 签名必须是 base64（TYPE_BYTES）。
+    // thought 签名必须是 base64（TYPE_BYTES）。proto3 JSON 映射同时接受标准与 URL-safe base64，
+    // 有些 Gemini 兼容主机返回 URL-safe 签名（上游 #12689）。
     private static readonly System.Text.RegularExpressions.Regex Base64SignaturePattern =
-        new("^[A-Za-z0-9+/]+={0,2}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+        new("^[A-Za-z0-9+/_-]+={0,2}$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static bool IsValidThoughtSignature(string? signature)
     {
@@ -489,6 +490,7 @@ public static class GoogleShared
         "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "SAFETY", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT",
         "IMAGE_RECITATION", "IMAGE_OTHER", "RECITATION", "FINISH_REASON_UNSPECIFIED", "OTHER", "LANGUAGE",
         "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "NO_IMAGE",
+        "MISSING_THOUGHT_SIGNATURE", "MALFORMED_RESPONSE", "ESCALATION", "PUP_LIMITED_DISABLED", "MODEL_ARMOR",
     };
 
     /// <summary>Gemini finishReason → StopReason。对应 TS <c>mapStopReason</c>（字符串形态）。</summary>

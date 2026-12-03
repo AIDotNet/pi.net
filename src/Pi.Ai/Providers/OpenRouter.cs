@@ -31,6 +31,7 @@ public static class OpenRouter
         },
         Images = new Dictionary<string, ProviderImages>
         {
+            ["openrouter-chat-images"] = LazyApis.OpenRouterChatImagesApi(),
             ["openrouter-images"] = LazyApis.OpenRouterImagesApi(),
         },
         // OpenRouter 在 /api/v1/systemone 提供 TypeSafe System One 协议。

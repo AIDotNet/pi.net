@@ -21,57 +21,6 @@ internal static class SqliteStorageJson
         => JsonSerializer.Deserialize<T>(json, Options)
            ?? throw new JsonException($"SQLite JSON value for {typeof(T).Name} was null");
 
-    public static string EncodeIndexedString(string value)
-    {
-        var output = new StringBuilder(value.Length + 2);
-        output.Append('"');
-        for (var index = 0; index < value.Length; index++)
-        {
-            var character = value[index];
-            switch (character)
-            {
-                case '"':
-                    output.Append("\\\"");
-                    break;
-                case '\\':
-                    output.Append("\\\\");
-                    break;
-                case '\b':
-                    output.Append("\\b");
-                    break;
-                case '\f':
-                    output.Append("\\f");
-                    break;
-                case '\n':
-                    output.Append("\\n");
-                    break;
-                case '\r':
-                    output.Append("\\r");
-                    break;
-                case '\t':
-                    output.Append("\\t");
-                    break;
-                default:
-                    if (character < 0x20
-                        || char.IsLowSurrogate(character)
-                        || char.IsHighSurrogate(character)
-                        && (index + 1 == value.Length || !char.IsLowSurrogate(value[index + 1])))
-                    {
-                        output.Append("\\u");
-                        output.Append(((int)character).ToString("x4", CultureInfo.InvariantCulture));
-                    }
-                    else
-                    {
-                        output.Append(character);
-                        if (char.IsHighSurrogate(character)) output.Append(value[++index]);
-                    }
-                    break;
-            }
-        }
-        output.Append('"');
-        return output.ToString();
-    }
-
     private static JsonSerializerOptions CreateOptions()
     {
         var options = AotJson.Configure(new JsonSerializerOptions

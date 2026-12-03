@@ -23,7 +23,7 @@ public class V170ImageTests
 
     private static ModelSpec OpenRouterImageModel() => new()
     {
-        Id = "google/gemini-2.5-flash-image-preview", Name = "Gemini Image", Api = "openrouter-images",
+        Id = "google/gemini-2.5-flash-image-preview", Name = "Gemini Image", Api = "openrouter-chat-images",
         Provider = "openrouter", BaseUrl = "https://openrouter.ai/api/v1", Input = ["text"],
         Type = ModelType.Image, Cost = new ModelCostRates(0.3, 2.5, ImageOutput: 8),
     };
@@ -87,7 +87,7 @@ public class V170ImageTests
     [Fact]
     public void OpenRouterImagesForwardsImageConfig()
     {
-        var payload = OpenRouterImages.BuildParams(OpenRouterImageModel(),
+        var payload = OpenRouterChatImages.BuildParams(OpenRouterImageModel(),
             new ImagesContext { Input = [new TextContent("cat")] },
             new ImagesOptions { AspectRatio = "4:3", Size = "2K" });
         var config = payload.Obj("image_config");
@@ -99,11 +99,12 @@ public class V170ImageTests
     [Fact]
     public void OpenRouterUsageReportsImageAndReasoningTokens()
     {
-        var usage = OpenRouterImages.ParseUsage(new JsonObject
+        var usage = OpenRouterImageShared.ParseUsage(new JsonObject
         {
             ["prompt_tokens"] = 100, ["completion_tokens"] = 200,
             ["completion_tokens_details"] = new JsonObject { ["reasoning_tokens"] = 50, ["image_tokens"] = 120 },
         }, OpenRouterImageModel());
+        Assert.NotNull(usage);
         Assert.Equal(50, usage.Reasoning);
         Assert.Equal(120, usage.ImageOutput);
         Assert.Equal(8.0 / 1e6 * 120 + 2.5 / 1e6 * 80, usage.Cost.Output, 12);
@@ -113,7 +114,7 @@ public class V170ImageTests
     public async Task OpenRouterImagesRejectsNoChoicesAndBadFinishReason()
     {
         var noChoices = new FakeHttpHandler(_ => Ok(new JsonObject { ["error"] = new JsonObject { ["message"] = "nope" } }));
-        var result = await OpenRouterImages.GenerateImages(OpenRouterImageModel(),
+        var result = await OpenRouterChatImages.GenerateImages(OpenRouterImageModel(),
             new ImagesContext { Input = [new TextContent("x")] }, new ImagesOptions { ApiKey = "key" },
             new HttpClient(noChoices));
         Assert.Equal(ImagesStopReason.Error, result.StopReason);
@@ -127,7 +128,7 @@ public class V170ImageTests
                 ["message"] = new JsonObject { ["content"] = "" },
             }),
         }));
-        var result2 = await OpenRouterImages.GenerateImages(OpenRouterImageModel(),
+        var result2 = await OpenRouterChatImages.GenerateImages(OpenRouterImageModel(),
             new ImagesContext { Input = [new TextContent("x")] }, new ImagesOptions { ApiKey = "key" },
             new HttpClient(badFinish));
         Assert.Equal(ImagesStopReason.Error, result2.StopReason);

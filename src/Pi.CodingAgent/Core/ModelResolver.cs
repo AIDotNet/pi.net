@@ -313,7 +313,7 @@ public static class ModelResolver
         new("fireworks", "accounts/fireworks/models/kimi-k3"),
         new("together", "moonshotai/Kimi-K3"),
         new("baseten", "zai-org/GLM-5.3"),
-        new("opencode", "kimi-k2.7-code"),
+        new("opencode", "kimi-k3.1-pro"),
         new("opencode-go", "kimi-k3.1-pro"),
         new("kimi-coding", "kimi-for-coding"),
         new("meta", "muse-spark-1.3"),

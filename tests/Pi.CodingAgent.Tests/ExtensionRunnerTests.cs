@@ -1487,6 +1487,7 @@ public sealed class ExtensionRunnerTests
         SendMessage = (_, _) => { },
         SendUserMessage = (_, _) => { },
         AppendEntry = (_, _) => { },
+        AppendUsage = _ => { },
         SetSessionName = _ => { },
         GetSessionName = () => null,
         SetLabel = (_, _) => { },

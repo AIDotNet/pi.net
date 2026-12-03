@@ -31,8 +31,13 @@ internal sealed class SkiaImageProcessor : IImageProcessor
             MaxWidth = (int)Math.Min(int.MaxValue, limits.MaxWidth),
             MaxHeight = (int)Math.Min(int.MaxValue, limits.MaxHeight),
             MaxBytes = limits.MaxBytes,
-            // provider 不能内联接收的格式（BMP）必须转成 PNG，不能原样透传。
-            ForceReencode = !ImageEncoding.InlineImageTypes.Contains(mimeType),
+            // provider 不能内联接收的格式（BMP）必须转成 PNG，不能原样透传；声明类型与字节实际
+            // 类型不符、或 EXIF 方向不是 1 时也要重编码，不能把错误类型/未摆正的图发出去
+            // （上游 1.8.0 的 mayReturnAsIs）。
+            ForceReencode = !ImageEncoding.InlineImageTypes.Contains(mimeType)
+                || !string.Equals(
+                    ImageMime.DetectSupportedImageMimeType(bytes), mimeType, StringComparison.OrdinalIgnoreCase)
+                || ExifOrientation.GetExifOrientation(bytes) != 1,
         }).ConfigureAwait(false);
         if (resized is null) return null;
 

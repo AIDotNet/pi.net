@@ -911,6 +911,21 @@ public sealed class RemoteExecutionEnv : IExecutionEnv
             },
             checkAfter: true);
 
+    /// <summary>
+    /// 通过守护进程冲刷目录名字列表（<c>fsyncdir</c>）。旧版守护进程会以协议错误拒绝；
+    /// 端口不解析 <c>features</c>，无法像 TS 那样提前报 <c>not_supported</c>。
+    /// </summary>
+    public Task<Result<Unit, FileError>> FlushDirAsync(string path, Context context) =>
+        FileOpAsync<Unit>(
+            path,
+            context,
+            async resolved =>
+            {
+                await Connection.RequestAsync("fsyncdir", new JsonObject { ["path"] = resolved }).ConfigureAwait(false);
+                return Unit.Value;
+            },
+            checkAfter: true);
+
     public async Task<Result<Unit, FileError>> RenameFileAsync(
         string sourcePath,
         string destinationPath,

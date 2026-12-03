@@ -377,6 +377,7 @@ public partial class InteractiveMode
         async Task FinishAuthenticationAsync()
         {
             ModelSpec? selectedModel = null;
+            string? selectionStatus = null;
             string? selectionError = null;
             if (InteractiveModeRender.IsUnknownModel(previousModel))
             {
@@ -388,7 +389,9 @@ public partial class InteractiveMode
                 // coupling interactive mode to the built-in extension.
                 if (providerId == "llama.cpp")
                 {
-                    selectionError = InteractiveModeSupport.LlamaCppPostLoginGuidance(actionLabel, providerModels.Count);
+                    var guidance = InteractiveModeSupport.LlamaCppPostLoginGuidance(actionLabel, providerModels.Count);
+                    selectionStatus = guidance.Status;
+                    selectionError = guidance.Error;
                 }
                 else if (!ModelResolver.HasDefaultModelProvider(providerId))
                 {
@@ -430,6 +433,11 @@ public partial class InteractiveMode
             {
                 ShowStatus($"{actionLabel}. Selected {selectedModel.Id}. Credentials saved to {Config.GetAuthPath()}");
                 _ = MaybeWarnAboutAnthropicSubscriptionAuthAsync(selectedModel);
+            }
+            else if (selectionStatus is not null)
+            {
+                ShowStatus($"{selectionStatus} Credentials saved to {Config.GetAuthPath()}");
+                _ = MaybeWarnAboutAnthropicSubscriptionAuthAsync();
             }
             else
             {

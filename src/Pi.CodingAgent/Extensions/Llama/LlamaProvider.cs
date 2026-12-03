@@ -292,11 +292,9 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             return true;
         }
 
-        // Unloaded presets are routable only when llama.cpp router autoload can load them on first use.
-        return routerAutoload
-            && model.StatusValue == LlamaModelStatusValue.Unloaded
-            && !model.StatusFailed
-            && model.Source == "preset";
+        // 未加载的模型在 llama.cpp router autoload 能在首次使用时加载时可选（含 Hugging Face 缓存与
+        // --models-dir 的模型，不只是 preset）。
+        return routerAutoload && model.StatusValue == LlamaModelStatusValue.Unloaded && !model.StatusFailed;
     }
 
     /// <summary>
@@ -356,7 +354,8 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             return cachedContextWindow.Value;
         }
 
-        var trainingContextWindow = model.MetaNCtxTrain;
+        // 未加载的模型没有 meta；router 把训练上下文报告在 context_length。
+        var trainingContextWindow = model.MetaNCtxTrain ?? model.ContextLength;
         return trainingContextWindow is > 0 ? (long)trainingContextWindow.Value : 128000;
     }
 
@@ -443,8 +442,7 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
     private static async Task<bool> RouterAutoloadEnabledAsync(
         LlamaClient client, IReadOnlyList<LlamaModelInfo> catalog, CancellationToken cancellationToken)
     {
-        if (!catalog.Any(model =>
-            model.StatusValue == LlamaModelStatusValue.Unloaded && model.Source == "preset"))
+        if (!catalog.Any(model => model.StatusValue == LlamaModelStatusValue.Unloaded))
         {
             return false;
         }

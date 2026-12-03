@@ -530,6 +530,7 @@ public sealed class MemoryStorage : IStorage
     public Task<Page<TaskRecord>> ScanTasksAsync(
         TaskQuery? query, int limit, IReadOnlyDictionary<string, object?>? cursor = null)
     {
+        if (query?.Kind is { } taskKind) DurableIds.CheckIdentity(DurableIds.Identity.TaskKind, taskKind);
         lock (_gate)
         {
             AssertOpen();
@@ -597,6 +598,7 @@ public sealed class MemoryStorage : IStorage
     /// <inheritdoc />
     public Task<SubmissionRecord?> GetSubmissionByRequestAsync(ConversationId conversationId, string requestId)
     {
+        DurableIds.CheckIdentity(DurableIds.Identity.RequestId, requestId);
         lock (_gate)
         {
             AssertOpen();
@@ -612,6 +614,7 @@ public sealed class MemoryStorage : IStorage
     /// <inheritdoc />
     public Task<DocumentRecord?> FindDocumentAsync(DocumentAddress address, DocumentPoint at)
     {
+        DurableIds.CheckDocumentAddress(address.Kind, address.Key);
         lock (_gate)
         {
             AssertOpen();
@@ -653,6 +656,7 @@ public sealed class MemoryStorage : IStorage
     public Task<Page<DocumentRecord>> ScanDocumentsAsync(
         DocumentQuery query, int limit, IReadOnlyDictionary<string, object?>? cursor = null)
     {
+        if (query.Kind is { } documentKind) DurableIds.CheckIdentity(DurableIds.Identity.DocumentKind, documentKind);
         lock (_gate)
         {
             AssertOpen();

@@ -53,7 +53,8 @@ public class LlamaExtensionTests
     [InlineData("sleeping", null, false, true)]
     [InlineData("unloaded", "preset", true, true)]
     [InlineData("unloaded", "preset", false, false)]
-    [InlineData("unloaded", "local", true, false)]
+    // v1.8.0：autoload 打开时任何未加载模型都可选（Hugging Face 缓存 / --models-dir，不只是 preset）。
+    [InlineData("unloaded", "local", true, true)]
     [InlineData("downloading", "preset", true, false)]
     public void ModelIsSelectable_MatchesTypeScript(string status, string? source, bool routerAutoload, bool expected)
         => Assert.Equal(expected, LlamaProvider.ModelIsSelectable(Model("m", status, source: source), routerAutoload));

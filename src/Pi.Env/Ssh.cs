@@ -766,6 +766,40 @@ public static class Ssh
     }
 
     /// <summary>启动 <paramref name="file"/> 处守护进程的远端命令，位于 <c>serve</c> 参数之前。</summary>
+    /// <summary>Windows shell 接受的未加引号参数：cmd.exe 与 PowerShell 引用规则不同，其余一律拒绝。</summary>
+    private static readonly Regex WindowsArgument = new("^[A-Za-z0-9._:/=@+-]+\\z", RegexOptions.Compiled);
+
+    /// <summary>
+    /// 在远端运行 <paramref name="file"/>（<see cref="DeployDaemonAsync"/> 的返回值）一次，参数为
+    /// <paramref name="args"/>，stdin 为其标准输入，就像连接时的守护进程启动（<paramref name="options"/>
+    /// 的 <c>LoginShell</c> 也一致）。解析为 stdout；失败时像部署一样拒绝，stderr 在
+    /// <see cref="SshError"/> 里。供 <c>pi-env install</c> 之类的一次性命令使用；Windows 上参数
+    /// 必须是普通词（字母、数字与 <c>._:/=@+-</c>）。
+    /// </summary>
+    public static Task<string> RunDaemonAsync(
+        SshConnectOptions options,
+        RemotePlatform remote,
+        string file,
+        IReadOnlyList<string> args,
+        string? stdin = null,
+        int? timeoutMs = null)
+    {
+        if (remote.Platform == "windows" && !args.All(arg => WindowsArgument.IsMatch(arg)))
+        {
+            return Task.FromException<string>(
+                new SshError("Arguments must be plain words on Windows", null, ""));
+        }
+        var quoted = remote.Platform == "windows" ? args : args.Select(QuotePosix).ToList();
+        var command = string.Join(
+            " ",
+            new[] { LaunchCommand(remote, file, options.LoginShell) }.Concat(quoted));
+        return RunSshAsync(
+            options,
+            command,
+            stdin is null ? null : Encoding.UTF8.GetBytes(stdin),
+            timeoutMs: timeoutMs ?? SshTimeoutMs);
+    }
+
     private static string LaunchCommand(RemotePlatform remote, string file, bool loginShell)
     {
         if (remote.Platform == "windows")

@@ -1170,13 +1170,13 @@ public class Editor : IEditorComponent, IFocusable
             return;
         }
 
-        if (kb.Matches(data, TuiKeybindingIds.EditorDeleteCharBackward) || Keys.MatchesKey(data, "shift+backspace"))
+        if (kb.Matches(data, TuiKeybindingIds.EditorDeleteCharBackward))
         {
             HandleBackspace();
             return;
         }
 
-        if (kb.Matches(data, TuiKeybindingIds.EditorDeleteCharForward) || Keys.MatchesKey(data, "shift+delete"))
+        if (kb.Matches(data, TuiKeybindingIds.EditorDeleteCharForward))
         {
             HandleForwardDelete();
             return;

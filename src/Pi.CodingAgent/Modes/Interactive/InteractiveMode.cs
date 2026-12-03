@@ -416,7 +416,7 @@ public partial class InteractiveMode
             isPersisted: SessionManager.IsPersisted(),
             sessionFile: sessionFile,
             sessionFileExists: true,
-            usesDefaultSessionDir: SessionManager.UsesDefaultSessionDir(),
+            customSessionDir: SessionManager.GetCustomSessionDir(),
             sessionDir: SessionManager.GetSessionDir(),
             sessionId: SessionManager.GetSessionId(),
             appName: Config.AppName);

@@ -89,8 +89,11 @@ public class Input : IComponent, IFocusable
 
     public void SetValue(string value)
     {
+        // 与 Editor.SetText 一致：光标放到末尾，替换是一次撤销步，之前的历史不参与后续编辑。
+        _lastAction = LastAction.None;
+        if (value != _value) PushUndo();
         _value = value;
-        _cursor = Math.Min(_cursor, value.Length);
+        _cursor = value.Length;
     }
 
     public void HandleInput(string data)
@@ -263,10 +266,12 @@ public class Input : IComponent, IFocusable
         // Terminals with Kitty protocol flag 1 (disambiguate) send CSI-u for all keys, including plain
         // printable characters. Decode before the control-char check since CSI-u sequences contain
         // \x1b which would be rejected.
-        var kittyPrintable = Keys.DecodeKittyPrintable(data);
-        if (kittyPrintable is not null)
+        // Kitty CSI-u 与 xterm modifyOtherKeys 的可打印字符（如 \x1b[97u 或 \x1b[27;2;69~）。
+        // 在控制字符检查前解码，因为转义序列含 \x1b。
+        var printable = Keys.DecodePrintableKey(data);
+        if (printable is not null)
         {
-            InsertCharacter(kittyPrintable);
+            InsertCharacter(printable);
             return;
         }
 

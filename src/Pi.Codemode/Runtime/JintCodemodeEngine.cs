@@ -137,7 +137,7 @@ public sealed class JintCodemodeEngine : ICodemodeJsEngine
                 try
                 {
                     // 前缀与脚本共享首行，报错行号与手写脚本一致（同 TS worker）。
-                    script = engine.Evaluate($"(async (tools, console) => {{{this.data.Code}\n}})", ScriptFile);
+                    script = engine.Evaluate($"(async () => {{{this.data.Code}\n}})", ScriptFile);
                 }
                 catch (JavaScriptException error)
                 {

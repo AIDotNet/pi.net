@@ -63,7 +63,7 @@ public class BuiltinProvidersTests
         Assert.NotNull(All.GetBuiltinModel("deepseek", "deepseek-v4-pro"));
         Assert.Equal("openai-completions", All.GetBuiltinModel("deepseek", "deepseek-v4-pro")!.Api);
 
-        Assert.Equal("anthropic-messages", All.GetBuiltinModel("anthropic", "claude-sonnet-4-5")!.Api);
+        Assert.Equal("anthropic-messages", All.GetBuiltinModel("anthropic", "claude-sonnet-4-6")!.Api);
         Assert.NotNull(All.GetBuiltinModel("openai", "gpt-5"));
 
         // 未知 provider → 空目录（不是抛错）。

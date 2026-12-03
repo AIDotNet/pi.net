@@ -128,6 +128,28 @@ internal static class SqliteStorageMigrations
             "CREATE INDEX tasks_by_abort_requested ON tasks (abort_requested, id)",
             "CREATE INDEX tasks_by_background ON tasks (background, id)",
         ]),
+        // 版本 3：索引字符串改为纯文本，不再是 JSON 字符串字面量。先拒绝旧的孤立代理项或 NUL
+        //（json_extract 会损坏它们），CHECK 约束的名字就是错误消息。
+        (3,
+        [
+            """
+            CREATE TABLE durable_schema_v3_check (refused INTEGER
+                CONSTRAINT "an indexed string holds a lone surrogate or NUL, which plain text cannot keep" CHECK (refused = 0))
+            """,
+            """
+            INSERT INTO durable_schema_v3_check SELECT
+                (SELECT count(*) FROM tasks WHERE replace(kind, '\', '') GLOB '*\ud[89a-f]*' OR replace(kind, '\', '') GLOB '*\u0000*')
+                + (SELECT count(*) FROM submissions WHERE request_id IS NOT NULL
+                    AND (replace(request_id, '\', '') GLOB '*\ud[89a-f]*' OR replace(request_id, '\', '') GLOB '*\u0000*'))
+                + (SELECT count(*) FROM documents
+                    WHERE replace(kind, '\', '') GLOB '*\ud[89a-f]*' OR replace(kind, '\', '') GLOB '*\u0000*'
+                       OR replace(key_value, '\', '') GLOB '*\ud[89a-f]*' OR replace(key_value, '\', '') GLOB '*\u0000*')
+            """,
+            "DROP TABLE durable_schema_v3_check",
+            "UPDATE tasks SET kind = json_extract(kind, '$')",
+            "UPDATE submissions SET request_id = json_extract(request_id, '$') WHERE request_id IS NOT NULL",
+            "UPDATE documents SET kind = json_extract(kind, '$'), key_value = json_extract(key_value, '$')",
+        ]),
     ];
 
     public static async Task ApplyAsync(SqliteConnection connection, CancellationToken cancellationToken)

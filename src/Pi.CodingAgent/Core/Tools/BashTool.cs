@@ -237,15 +237,25 @@ public static class BashTool
                     $"Working directory does not exist: {cwd}\nCannot execute {shellName} commands.");
             }
 
-            var commandFromStdin = shellConfig.CommandTransport == "stdin";
-            var args = commandFromStdin
-                ? shellConfig.Args
-                : (IReadOnlyList<string>)[.. shellConfig.Args, command];
+            var transport = shellConfig.CommandTransport ?? "argv";
+            var commandFromStdin = transport == "stdin";
+            var args = transport == "argv"
+                ? (IReadOnlyList<string>)[.. shellConfig.Args, command]
+                : shellConfig.Args;
+            var shellEnv = options.Env ?? Shell.GetShellEnv();
+            if (transport == "env")
+            {
+                var withCommand = new Dictionary<string, string?>(shellEnv, StringComparer.OrdinalIgnoreCase)
+                {
+                    [ShellCommandTransport.EnvVar] = command,
+                };
+                shellEnv = withCommand;
+            }
             var child = ChildProcess.SpawnProcess(shellConfig.Shell, args, new SpawnOptions
             {
                 Cwd = cwd,
                 Detached = !NodePath.IsWindows,
-                Env = options.Env ?? Shell.GetShellEnv(),
+                Env = shellEnv,
                 Stdio =
                 [
                     commandFromStdin ? StdioMode.Pipe : StdioMode.Ignore,

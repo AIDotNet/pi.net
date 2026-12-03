@@ -17,6 +17,16 @@ public delegate void McpTransportErrorListener(Exception error);
 /// <summary>关闭监听器。</summary>
 public delegate void McpTransportCloseListener();
 
+/// <summary>单条消息的发送选项。对应 TS <c>McpTransportSendOptions</c>。</summary>
+public sealed record McpTransportSendOptions
+{
+    /// <summary>中止派发（不撤销已发出的消息）。</summary>
+    public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>该消息的 HTTP 头（MCP 2026-07-28 的 <c>Mcp-Param-*</c>），供 <see cref="IMcpTransport.SendsHeaders"/> 的传输使用。</summary>
+    public IReadOnlyDictionary<string, string>? Headers { get; init; }
+}
+
 /// <summary>
 /// MCP 传输抽象。对应 TS <c>McpTransport</c>：start/send/close + 消息/错误/关闭三类监听。
 /// </summary>
@@ -27,6 +37,16 @@ public interface IMcpTransport
 
     /// <summary>发送一条 JSON-RPC 消息。</summary>
     Task SendAsync(JsonRpcMessage message, CancellationToken cancellationToken = default);
+
+    /// <summary>发送一条消息并带上传输选项；缺省忽略头，转发到简单重载。</summary>
+    Task SendAsync(JsonRpcMessage message, McpTransportSendOptions options)
+        => SendAsync(message, options.CancellationToken);
+
+    /// <summary>
+    /// 消息是 HTTP 请求、因而会发送 <see cref="McpTransportSendOptions.Headers"/> 的传输。
+    /// MCP 2026-07-28 下客户端因此排除 <c>x-mcp-header</c> 标注不合法的工具。
+    /// </summary>
+    bool SendsHeaders => false;
 
     /// <summary>关闭传输。</summary>
     Task CloseAsync(CancellationToken cancellationToken = default);

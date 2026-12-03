@@ -183,9 +183,12 @@ public sealed class InteractiveModeModuleTests : SelectorTestFixture
         var none = InteractiveModeSupport.LlamaCppPostLoginGuidance("Logged in", 0);
         var loaded = InteractiveModeSupport.LlamaCppPostLoginGuidance("Logged in", 2);
 
-        Assert.StartsWith("Logged in. No llama.cpp models are loaded.", none);
-        Assert.Contains("Use /llama to load a model, then /model to select it.", none);
-        Assert.StartsWith("Logged in. Use /model to select a loaded llama.cpp model", loaded);
+        // v1.8.0：没有可用模型是错误（提示下载或加载），有模型时是状态提示。
+        Assert.Null(none.Status);
+        Assert.StartsWith("Logged in. No llama.cpp models are available.", none.Error);
+        Assert.Contains("Use /llama to download or load a model, then /model to select it.", none.Error);
+        Assert.Null(loaded.Error);
+        Assert.StartsWith("Logged in. Use /model to select a llama.cpp model.", loaded.Status);
     }
 
     [Fact]

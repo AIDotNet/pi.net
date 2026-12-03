@@ -56,6 +56,8 @@ public sealed record ExtensionActions
 
     public required AppendEntryHandler AppendEntry { get; init; }
 
+    public required AppendUsageHandler AppendUsage { get; init; }
+
     public required SetSessionNameHandler SetSessionName { get; init; }
 
     public required GetSessionNameHandler GetSessionName { get; init; }

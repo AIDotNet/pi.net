@@ -295,11 +295,18 @@ public static partial class ConfigValueResolver
         try
         {
             var shellConfig = Shell.GetShellConfig();
-            var commandFromStdin = shellConfig.CommandTransport == "stdin";
-            var args = commandFromStdin ? shellConfig.Args : [.. shellConfig.Args, command];
+            var transport = shellConfig.CommandTransport ?? "argv";
+            var commandFromStdin = transport == "stdin";
+            var args = transport == "argv" ? [.. shellConfig.Args, command] : shellConfig.Args;
             var result = ChildProcess.SpawnSync(shellConfig.Shell, args, new SpawnSyncOptions
             {
                 Encoding = "utf-8",
+                Env = transport == "env"
+                    ? new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [ShellCommandTransport.EnvVar] = command,
+                    }
+                    : null,
                 Input = commandFromStdin ? command : null,
                 TimeoutMs = 10000,
                 Stdio = [commandFromStdin ? StdioMode.Pipe : StdioMode.Ignore, StdioMode.Pipe, StdioMode.Ignore],

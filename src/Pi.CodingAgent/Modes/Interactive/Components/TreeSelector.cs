@@ -1380,6 +1380,15 @@ internal sealed class TreeList : IComponent
         }
         else
         {
+            // Kitty CSI-u 与 xterm modifyOtherKeys 的可打印字符（大写字母、"、: 等）先解码；
+            // 控制字符检查会拒绝其中的 \x1b。
+            if (Pi.Tui.Keys.DecodePrintableKey(keyData) is { Length: > 0 } printable)
+            {
+                _searchQuery += printable;
+                _foldedNodes.Clear();
+                ApplyFilter();
+                return;
+            }
             var hasControlChars = keyData.Any(ch =>
             {
                 var code = (int)ch;

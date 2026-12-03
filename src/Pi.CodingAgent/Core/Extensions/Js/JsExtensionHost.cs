@@ -106,6 +106,16 @@ internal sealed class JsExtensionHost(string cwd, Engine engine) : IDisposable
             case "sendMessage": SendMessage(payload); return null;
             case "sendUserMessage": SendUserMessage(payload); return null;
             case "appendEntry": Api.AppendEntry(RequiredString(payload, "customType"), ToObject(payload["data"])); return null;
+            case "appendUsage":
+                Api.AppendUsage(new UsageRecord(
+                    RequiredString(payload, "kind"),
+                    RequiredString(payload, "provider"),
+                    RequiredString(payload, "model"),
+                    JsonSerializer.Deserialize<Pi.Ai.Types.Usage>(
+                        payload["usage"]?.ToJsonString() ?? "null", JsonOptions)
+                        ?? throw new InvalidOperationException("appendUsage requires a usage object"),
+                    payload["note"]?.GetValue<string>()));
+                return null;
             case "setSessionName": Api.SetSessionName(RequiredString(payload, "name")); return null;
             case "getSessionName": return JsonSerializer.Serialize(Api.GetSessionName(), JsonOptions);
             case "setLabel": Api.SetLabel(RequiredString(payload, "entryId"), payload["label"]?.GetValue<string>()); return null;

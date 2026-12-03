@@ -704,7 +704,9 @@ public partial class InteractiveMode
         {
             var when = unnotified.Timestamp.LocalDateTime.ToString("G", CultureInfo.CurrentCulture);
             ShowWarning(
-                $"{Config.AppName} crashed on {when} ({unnotified.Message}). Run /bug to report it; the crash details are attached automatically.");
+                unnotified.Kind == CrashKind.TerminalLost
+                    ? $"{Config.AppName} exited on {when} because its terminal went away ({unnotified.Message}). Use /resume to continue that session."
+                    : $"{Config.AppName} crashed on {when} ({unnotified.Message}). Run /bug to report it; the crash details are attached automatically.");
         }
 
         _ = MaybeWarnAboutAnthropicSubscriptionAuthAsync();
@@ -819,7 +821,7 @@ public partial class InteractiveMode
             isPersisted: SessionManager.IsPersisted(),
             sessionFile: sessionFile,
             sessionFileExists: sessionFile is not null && File.Exists(sessionFile),
-            usesDefaultSessionDir: SessionManager.UsesDefaultSessionDir(),
+            customSessionDir: SessionManager.GetCustomSessionDir(),
             sessionDir: SessionManager.GetSessionDir(),
             sessionId: SessionManager.GetSessionId(),
             appName: Config.AppName);
@@ -834,15 +836,34 @@ public partial class InteractiveMode
 
     // ---------------------------------------------------------------- crash exits (L4311-4357)
 
-    private void EmergencyTerminalExit()
+    private bool _terminalLost;
+
+    /// <summary>
+    /// 终端消失后收尾（见 <see cref="InteractiveModeModule.IsDeadTerminalError"/>）：没有输出可显示、
+    /// 也没有输入会到达，继续运行只会留下无人可及的进程。与信号退出一样结算会话并发出
+    /// <c>session_shutdown</c>，让被中止的回合落盘、扩展停止工作，但不写终端。退出码 129，
+    /// 最多等 <see cref="TerminalLostExitTimeoutMs"/>。
+    /// </summary>
+    private void HandleTerminalLost(Exception error)
     {
+        if (_terminalLost) return;
+        _terminalLost = true;
+        void Exit()
+        {
+            // dispose 只负责开始杀掉运行中的 `!` 命令（见 shutdown()）。
+            Shell.KillTrackedDetachedChildren();
+            Environment.Exit(129);
+        }
+        _ = Task.Delay(TerminalLostExitTimeoutMs).ContinueWith(_ => Exit(), TaskScheduler.Default);
+        if (_isShuttingDown) return;
         _isShuttingDown = true;
-        UnregisterSignalHandlers();
+        RecordCrashForUi(CrashKind.TerminalLost, error);
         Shell.KillTrackedDetachedChildren();
-        // The terminal is gone. Do not run normal shutdown because TUI and extension cleanup can
-        // write restore sequences and re-trigger EIO.
-        Environment.Exit(129);
+        _ = _runtimeHost.DisposeAsync().ContinueWith(_ => Exit(), TaskScheduler.Default);
     }
+
+    /// <summary>终端消失后会话清理最多允许的时长：没人会来按 Ctrl+C 或关窗口。</summary>
+    private const int TerminalLostExitTimeoutMs = 5_000;
 
     /// <summary>
     /// Last-resort handler for uncaught exceptions. Unlike <see cref="EmergencyTerminalExit"/>, the
@@ -851,10 +872,11 @@ public partial class InteractiveMode
     /// </summary>
     private void UncaughtCrash(Exception error)
     {
-        // A dead terminal is not a pi crash. Do not try to restore it or record it.
+        // 终端消失不是 pi 的缺陷：不恢复终端；记录原因并有限度地收尾。
         if (InteractiveModeSupport.IsDeadTerminalError(error))
         {
-            EmergencyTerminalExit();
+            HandleTerminalLost(error);
+            return;
         }
 
         if (_isShuttingDown)
@@ -926,11 +948,8 @@ public partial class InteractiveMode
     {
         UnregisterSignalHandlers();
 
-        if (!OperatingSystem.IsWindows())
-        {
-            RegisterPosixSignal(PosixSignal.SIGHUP);
-        }
-
+        // Windows 的控制台宿主退出不发信号；.NET 把控制台关闭映射为 SIGHUP，与 POSIX 同路径（上游 1.8.0）。
+        RegisterPosixSignal(PosixSignal.SIGHUP);
         RegisterPosixSignal(PosixSignal.SIGTERM);
 
         // TS also wires stdin/stdout/stderr stream error handlers that convert dead-terminal EIO
@@ -947,17 +966,16 @@ public partial class InteractiveMode
     /// <summary>TS <c>process.prependListener(signal, handler)</c> for graceful signal shutdown.</summary>
     private void RegisterPosixSignal(PosixSignal signal)
     {
-        if (!OperatingSystem.IsWindows() || signal != PosixSignal.SIGHUP)
+        // Windows 把控制台关闭映射为 SIGHUP（.NET 的 PosixSignalRegistration 支持），
+        // 与 POSIX 共用同一条收尾路径（上游 1.8.0，见 #12317）。
+        var registration = PosixSignalRegistration.Create(signal, context =>
         {
-            var registration = PosixSignalRegistration.Create(signal, context =>
-            {
-                // SIGHUP no longer hard-exits: graceful shutdown emits session_shutdown first, then
-                // attempts terminal restore (see #4144, #5080).
-                Shell.KillTrackedDetachedChildren();
-                _ = ShutdownAsync(fromSignal: true);
-            });
-            _signalCleanupHandlers.Add(registration.Dispose);
-        }
+            // SIGHUP no longer hard-exits: graceful shutdown emits session_shutdown first, then
+            // attempts terminal restore (see #4144, #5080).
+            Shell.KillTrackedDetachedChildren();
+            _ = ShutdownAsync(fromSignal: true);
+        });
+        _signalCleanupHandlers.Add(registration.Dispose);
     }
 
     // ---------------------------------------------------------------- suspend (L4417-4452)
@@ -1435,10 +1453,10 @@ public partial class InteractiveMode
             var selector = new SessionSelectorComponent(
                 (onProgress, signal) => SessionManager.ListAsync(
                     SessionManager.GetCwd(),
-                    SessionManager.GetSessionDir(),
+                    SessionManager.GetCustomSessionDir(),
                     onProgress,
                     signal),
-                (onProgress, signal) => SessionManager.GetSessionDir() is { } sessionDir
+                (onProgress, signal) => SessionManager.GetCustomSessionDir() is { } sessionDir
                     ? SessionManager.ListAllAsync(sessionDir, onProgress, signal)
                     : SessionManager.ListAllAsync(onProgress: onProgress, signal: signal),
                 sessionPath =>
@@ -1548,7 +1566,7 @@ public partial class InteractiveMode
     /// <returns>是否被取消（true 表示 cancelled）。</returns>
     private async Task<bool> SwitchToForkedSessionAsync(string sourcePath, string cwd, SwitchSessionOptions? options = null)
     {
-        var fork = SessionManager.ForkFrom(sourcePath, cwd, SessionManagerForTests.GetSessionDir());
+        var fork = SessionManager.ForkFrom(sourcePath, cwd, SessionManagerForTests.GetCustomSessionDir());
         var forkPath = fork.GetSessionFile()!;
         var result = await _runtimeHost.SwitchSessionAsync(forkPath, new SwitchSessionRuntimeOptions
         {
@@ -1672,8 +1690,11 @@ public partial class InteractiveMode
     /// <summary>TS <c>showTreeSelector</c> 的 onSelect 回调体（L5553-5659）。</summary>
     private async Task HandleTreeSelectionAsync(string entryId, Action done)
     {
-        // Selecting the current leaf is a no-op (already there)
-        if (entryId == SessionManager.GetLeafId())
+        // 选中当前叶是空操作，除非它是用户/自定义消息：那会把叶子移到父节点。
+        var entry = SessionManager.GetEntry(entryId);
+        if (entryId == SessionManager.GetLeafId()
+            && entry is not null
+            && AgentSession.ResolveTreeNavigationLeaf(entry, entryId).NewLeafId == entryId)
         {
             done();
             ShowStatus("Already at this point");
@@ -2140,7 +2161,7 @@ public partial class InteractiveMode
     }
 
     /// <summary>TS <c>takeUnnotifiedCrash()</c>: the newest recent crash, marked as announced.</summary>
-    internal (DateTimeOffset Timestamp, string Message)? TakeUnnotifiedCrashForWarning(string? path = null)
+    internal (DateTimeOffset Timestamp, string Message, string Kind)? TakeUnnotifiedCrashForWarning(string? path = null)
     {
         var crash = CrashLog.TakeUnnotified(path);
         if (crash is null)
@@ -2154,7 +2175,10 @@ public partial class InteractiveMode
         var message = crash.Members?.TryGetValue("message", out var messageElement) == true
             ? messageElement.GetString() ?? ""
             : "";
-        return (timestamp, message);
+        var kind = crash.Members?.TryGetValue("kind", out var kindElement) == true
+            ? kindElement.GetString() ?? CrashKind.UncaughtException
+            : CrashKind.UncaughtException;
+        return (timestamp, message, kind);
     }
 
     /// <summary>TS instance <c>recordCrash(kind, error)</c>: best-effort persistence; returns whether it recorded.</summary>

@@ -86,15 +86,7 @@ public static class AppKeybindings
     }
 
     private static bool HasWslEnv(IReadOnlyDictionary<string, string?>? env)
-    {
-        if (env is not null)
-        {
-            return !string.IsNullOrEmpty(env.GetValueOrDefault("WSL_DISTRO_NAME"))
-                || !string.IsNullOrEmpty(env.GetValueOrDefault("WSL_INTEROP"));
-        }
-        return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WSL_DISTRO_NAME"))
-            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WSL_INTEROP"));
-    }
+        => Utils.Wsl.IsWSL(env is null ? null : key => env.GetValueOrDefault(key));
 
     /// <summary>The full binding table: TUI defaults with the four overrides, then the app ids.</summary>
     public static IReadOnlyDictionary<string, KeybindingDefinition> Definitions => BuiltDefinitions;

@@ -840,6 +840,7 @@ public static class CodemodeExecute
                     ? CreateModelGlobals(
                         new CodemodeToolApi.ModelRegistryRuntime(ctx.ModelRegistry),
                         toolCallId,
+                        ctx.SessionManager.SessionId,
                         calls,
                         PublishAsync,
                         AddModelUsage,
@@ -1106,6 +1107,7 @@ public static class CodemodeExecute
     private static List<CodemodeTool> CreateModelGlobals(
         CodemodeToolApi.ICodemodeModelRuntime models,
         string toolCallId,
+        string? sessionId,
         List<CodemodeToolApi.CodemodeNestedCall> calls,
         Func<Task> publish,
         Action<Usage> addUsage,
@@ -1125,7 +1127,7 @@ public static class CodemodeExecute
             JsonNode? args,
             CancellationToken signal,
             Func<JsonNode?, TContext> checkContext,
-            Func<ModelSpec, TContext, CancellationToken, Task<TResult>> run,
+            Func<ModelSpec, TContext, CancellationToken, string?, Task<TResult>> run,
             Func<TResult, IModelCallResult> outcome,
             Func<TResult, JsonObject> serialize)
         {
@@ -1183,7 +1185,7 @@ public static class CodemodeExecute
             calls.Add(record);
             await publish().ConfigureAwait(false);
             var startedAt = Stopwatch.GetTimestamp();
-            var result = await limiter.Run(() => run(resolved, checkedContext, signal)).ConfigureAwait(false);
+            var result = await limiter.Run(() => run(resolved, checkedContext, signal, sessionId)).ConfigureAwait(false);
             var report = outcome(result);
             record.DurationMs = ElapsedMs(startedAt);
             record.Status = report.StopReason switch
@@ -1268,7 +1270,8 @@ public static class CodemodeExecute
                     args,
                     context.Signal,
                     static json => CheckClassifierContext(json),
-                    (resolved, checkedContext, inner) => models.ClassifyAsync(resolved, checkedContext, inner),
+                    (resolved, checkedContext, inner, session) =>
+                        models.ClassifyAsync(resolved, checkedContext, inner, session),
                     static result => new ClassifierCall(result),
                     static result => ModelCallJson.SerializeClassifier(result)),
             },
@@ -1282,10 +1285,10 @@ public static class CodemodeExecute
                     args,
                     context.Signal,
                     static json => CheckImagesContext(json),
-                    async (resolved, checkedContext, inner) =>
+                    async (resolved, checkedContext, inner, session) =>
                     {
                         var result = await models.GenerateImagesAsync(
-                            resolved, checkedContext, inner).ConfigureAwait(false);
+                            resolved, checkedContext, inner, session).ConfigureAwait(false);
                         addGeneratedImages(result.Output.Count(block => block is ImageContent));
                         return result;
                     },

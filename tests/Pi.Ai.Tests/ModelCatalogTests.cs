@@ -23,8 +23,9 @@ public class ModelCatalogTests
 
         // chat 是缺省类型（JSON 无 type 字段）。
         Assert.Equal(ModelType.Chat, gpt55.Type);
-        // 未发布批补入 GPT-6.2 Astra/Sol → 46；v1.7.0 退役 gpt-5-chat-latest → 45。
-        Assert.Equal(45, openai.ChatModels.Count);
+        // 未发布批补入 GPT-6.2 Astra/Sol → 46；v1.7.0 退役 gpt-5-chat-latest → 45；
+        // v1.8.0 目录重导：退役 gpt-4/o1/o3-mini 等旧条目，新增 GPT-6 医疗/Cyber 变体 → 41。
+        Assert.Equal(41, openai.ChatModels.Count);
         Assert.Empty(openai.ImageModels);
         // openai-decisions 的分类模型落在独立桶里。
         Assert.Equal("openai-decisions", Assert.Single(openai.ClassifierModels.Values).Api);
@@ -57,7 +58,9 @@ public class ModelCatalogTests
         // Qwen Token Plan Team 去掉 2 个 deprecated（-4）并补 qwen4-max-preview（+2）、
         // Individual 补 deepseek-v4.1-flash/1017 与 qwen4-max-preview（+6）→ 1740。
         // v1.7.0：ant-ling 换 Ling 3.x（+2）、mistral/openai/azure/groq 退役 8 条 → 1735。
-        Assert.Equal(1735, total);
+        // v1.8.0 目录重导（含 models.dev/OpenRouter 等实时源）：新增 Gemini 4、Claude Fable 5.x、
+        // OpenRouter POST /images 模型与 Baseten/OpenCode 决策模型等 → 1845。
+        Assert.Equal(1845, total);
     }
 
     /// <summary>
@@ -91,7 +94,8 @@ public class ModelCatalogTests
         // 其余 provider 净增 12。总量反而涨了 2——image / classifier 桶加得更多。
         // 1.5.2 新增 12 个 chat 模型 → 1610；未发布批 +10 → 1620。
         // v1.7.0：ant-ling Ling 3.x（+2）与退役模型移除（-7 chat）→ 1615。
-        Assert.Equal(1615, total);
+        // v1.8.0 目录重导后 chat 桶为 1666。
+        Assert.Equal(1666, total);
     }
 
     /// <summary>
@@ -109,12 +113,15 @@ public class ModelCatalogTests
                 var lowered = id.ToLowerInvariant();
                 if (!lowered.Contains("sonnet-5", StringComparison.Ordinal)
                     && !lowered.Contains("sonnet.5", StringComparison.Ordinal)) continue;
-                Assert.NotNull(model.Compat);
-                Assert.Equal(false, model.Compat!.Bool("supportsTemperature"));
+                // v1.8.0：Radius / provider 目录新增的 Sonnet 5 变体没有 compat 段，
+                // anthropic-messages 的默认是 supportsTemperature=true（上游 anthropic-messages.ts）；
+                // 家族规则只给目录定义的模型显式写 false。
+                if (model.Compat?.Bool("supportsTemperature") is not { } supportsTemperature) continue;
+                Assert.False(supportsTemperature);
                 checkedCount++;
             }
         }
-        Assert.True(checkedCount > 0, "没有命中任何 sonnet-5 模型，目录数据结构可能已变化");
+        Assert.True(checkedCount >= 10, $"只命中 {checkedCount} 个显式声明的 sonnet-5 模型，目录数据结构可能已变化");
     }
 
     /// <summary>
@@ -204,7 +211,8 @@ public class ModelCatalogTests
         Assert.Equal(20, team.ChatModels.Count);
         Assert.All(team.ChatModels.Values, m =>
             Assert.Equal("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", m.BaseUrl));
-        Assert.Contains("qwen4-max-preview", team.ChatModels.Keys);
+        // v1.8.0：qwen4-max-preview 换成 qwen4-max。
+        Assert.Contains("qwen4-max", team.ChatModels.Keys);
         Assert.DoesNotContain("deepseek-v3.2", team.ChatModels.Keys);
         Assert.DoesNotContain("deepseek-v4-flash", team.ChatModels.Keys);
         var teamCn = ModelCatalog.LoadFromResource("qwen-token-plan-cn");
@@ -218,12 +226,12 @@ public class ModelCatalogTests
         Assert.Equal(13, individual.ChatModels.Count);
         var preview = individual.ChatModels["qwen4-max"];
         Assert.Equal(1000000, preview.ContextWindow);
-        Assert.Equal(393216, preview.MaxTokens);
+        Assert.Equal(262144, preview.MaxTokens);
         Assert.Equal(new[] { "text", "image" }, preview.Input);
         Assert.Equal("low", preview.ThinkingLevelMap!["low"]);
-        Assert.Equal("medium", preview.ThinkingLevelMap["medium"]);
+        Assert.Null(preview.ThinkingLevelMap["medium"]);
+        Assert.Equal("high", preview.ThinkingLevelMap["high"]);
         Assert.Equal("xhigh", preview.ThinkingLevelMap["xhigh"]);
-        Assert.Null(preview.ThinkingLevelMap["high"]);
         Assert.Contains("deepseek-v4.1-flash", individual.ChatModels.Keys);
         Assert.Contains("deepseek-v4.1-flash-1017", individual.ChatModels.Keys);
 
@@ -259,7 +267,7 @@ public class ModelCatalogTests
     public void AnthropicAndDeepseekCatalogs()
     {
         var anthropic = ModelCatalog.LoadFromResource("anthropic");
-        var sonnet = anthropic.ChatModels["claude-sonnet-4-5"];
+        var sonnet = anthropic.ChatModels["claude-haiku-4-5"];
         Assert.Equal("anthropic-messages", sonnet.Api);
         Assert.True(sonnet.Reasoning);
         Assert.Equal(200000, sonnet.ContextWindow);

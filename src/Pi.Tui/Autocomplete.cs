@@ -936,6 +936,8 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
 
         if (query.Length > 0)
         {
+            // `--`：以 `-` 开头的查询不能被 fd 当作选项（上游 #12719）。
+            args.Add("--");
             args.Add(BuildFdPathQuery(query));
         }
 
@@ -1012,7 +1014,9 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
                 continue;
             }
 
+            // fd 给以 "-" 开头的路径加 "./" 前缀（如 "./-config.ts"），避免被当作选项。
             var displayLine = ToDisplayPath(rawLine);
+            if (displayLine.StartsWith("./", StringComparison.Ordinal)) displayLine = displayLine[2..];
             var hasTrailingSeparator = displayLine.EndsWith('/');
             var normalizedPath = hasTrailingSeparator ? JsString.Slice(displayLine, 0, -1) : displayLine;
             if (normalizedPath == ".git"

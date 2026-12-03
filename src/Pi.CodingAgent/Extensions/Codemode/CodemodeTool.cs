@@ -59,10 +59,12 @@ public static partial class CodemodeToolApi
         ModelSpec? GetModelOfType(ModelType type, string provider, string modelId);
 
         Task<ClassifierResult> ClassifyAsync(
-            ModelSpec model, ClassifierContext context, CancellationToken signal = default);
+            ModelSpec model, ClassifierContext context, CancellationToken signal = default,
+            string? sessionId = null);
 
         Task<AssistantImages> GenerateImagesAsync(
-            ModelSpec model, ImagesContext context, CancellationToken signal = default);
+            ModelSpec model, ImagesContext context, CancellationToken signal = default,
+            string? sessionId = null);
     }
 
     /// <summary>Adapts the session's <see cref="ModelRegistry"/> to <see cref="ICodemodeModelRuntime"/>.</summary>
@@ -79,12 +81,18 @@ public static partial class CodemodeToolApi
             => registry.GetModelOfType(type, provider, modelId);
 
         public Task<ClassifierResult> ClassifyAsync(
-            ModelSpec model, ClassifierContext context, CancellationToken signal = default)
-            => registry.ClassifyAsync(model, context, cancellationToken: signal);
+            ModelSpec model, ClassifierContext context, CancellationToken signal = default,
+            string? sessionId = null)
+            => registry.ClassifyAsync(model, context,
+                sessionId is null ? null : new ModelsClassifierOptions { SessionId = sessionId },
+                signal);
 
         public Task<AssistantImages> GenerateImagesAsync(
-            ModelSpec model, ImagesContext context, CancellationToken signal = default)
-            => registry.GenerateImagesAsync(model, context, cancellationToken: signal);
+            ModelSpec model, ImagesContext context, CancellationToken signal = default,
+            string? sessionId = null)
+            => registry.GenerateImagesAsync(model, context,
+                sessionId is null ? null : new ModelsImagesOptions { SessionId = sessionId },
+                signal);
     }
 
     /// <summary>TS <c>CodememodeToolOptions</c> (spelling: <c>CodemodeToolOptions</c>).</summary>

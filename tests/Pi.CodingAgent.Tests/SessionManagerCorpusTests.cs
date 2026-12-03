@@ -492,6 +492,13 @@ public sealed class SessionManagerCorpusTests
                 {
                     var dir = Abs((string)a["dir"]!);
                     var array = new JsonArray();
+                    // v1.8.0：打开会话不再创建会话目录（也不创建显式文件所在目录），
+                    // 没写过文件时目录可以不存在——按空目录处理。
+                    if (!Directory.Exists(dir))
+                    {
+                        Record(op, array);
+                        break;
+                    }
                     foreach (var name in Directory.GetFileSystemEntries(dir)
                                  .Select(Path.GetFileName)
                                  .OrderBy(name => name, StringComparer.Ordinal))

@@ -26,6 +26,9 @@ public static class CrashKind
 
     /// <summary>A fatal error was reported through the process error path.</summary>
     public const string FatalError = "fatal_error";
+
+    /// <summary>pi 因终端消失而退出：不是 pi 的缺陷，记录下来让下次启动说明原因。</summary>
+    public const string TerminalLost = "terminal_lost";
 }
 
 /// <summary>One recorded crash. Port of the TS <c>CrashRecord</c>.</summary>

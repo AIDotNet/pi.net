@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using Pi.Mcp.Protocol;
@@ -185,6 +186,11 @@ public sealed partial class StreamableHttpTransport : TransportEvents
     private bool _closed;
     private string? _sessionId;
     private string? _protocolVersion;
+    /// <summary>
+    /// MCP 2026-07-28：没有会话，每个请求带 <c>Mcp-Method</c>/<c>Mcp-Name</c> 头，
+    /// 关闭请求的响应流即取消请求。
+    /// </summary>
+    private bool _stateless;
     /// <summary>最近一次请求携带的 access token，供 <see cref="CloseAsync"/> 复用而不去问认证提供者。</summary>
     private string? _lastToken;
 
@@ -210,12 +216,40 @@ public sealed partial class StreamableHttpTransport : TransportEvents
     }
 
     /// <inheritdoc />
-    public void SetProtocolVersion(string version) => _protocolVersion = version;
+    public bool SendsHeaders => true;
 
     /// <inheritdoc />
-    public override async Task SendAsync(JsonRpcMessage message, CancellationToken cancellationToken = default)
+    public void SetProtocolVersion(string version)
     {
+        _protocolVersion = version;
+        _stateless = version == McpStatelessProtocol.Version;
+        // 以无状态修订应答 initialize 的服务器可能已开始会话：不再使用它。
+        if (_stateless) _sessionId = null;
+    }
+
+    /// <inheritdoc />
+    public override Task SendAsync(JsonRpcMessage message, CancellationToken cancellationToken = default)
+        => SendAsync(message, new McpTransportSendOptions { CancellationToken = cancellationToken });
+
+    /// <inheritdoc />
+    public async Task SendAsync(JsonRpcMessage message, McpTransportSendOptions options)
+    {
+        var cancellationToken = options.CancellationToken;
         if (!_started || _closed) throw new McpConnectionClosedError();
+        var statelessRequest = _stateless && message is JsonRpcMessage.Request;
+        // 中止请求的响应流已经取消了它。
+        if (_stateless && message is JsonRpcMessage.Notification { Method: "notifications/cancelled" }) return;
+        var requestHeaders = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (statelessRequest)
+        {
+            if (options.Headers is not null)
+                foreach (var (name, value) in options.Headers) requestHeaders[name] = value;
+            foreach (var (name, value) in McpHttpHeaders.StandardRequestHeaders(
+                         ((JsonRpcMessage.Request)message).Method, ((JsonRpcMessage.Request)message).Params))
+            {
+                requestHeaders[name] = value;
+            }
+        }
 
         using var response = await SendAuthorizedAsync(
             HttpMethod.Post,
@@ -226,7 +260,20 @@ public sealed partial class StreamableHttpTransport : TransportEvents
             },
             JsonRpc.Serialize(message).ToJsonString(),
             includeSession: true,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            requestHeaders).ConfigureAwait(false);
+        if (statelessRequest && (int)response.StatusCode is >= 400 and < 500 and not 401)
+        {
+            var body = string.Empty;
+            try { body = (await ReadBodyTextAsync(response, MaxErrorBodyBytes, cancellationToken).ConfigureAwait(false)).Text; }
+            catch { /* 体不可读时按普通 HTTP 失败处理 */ }
+            if (JsonRpcErrorIn(body) is not { } error)
+            {
+                throw new McpHttpError((long)response.StatusCode, DescribeHttpFailure((int)response.StatusCode, body), body);
+            }
+            EmitMessage(new JsonRpcMessage.ErrorResponse(((JsonRpcMessage.Request)message).Id, error));
+            return;
+        }
         await CheckResponseAsync(response, cancellationToken).ConfigureAwait(false);
         CaptureSession(response);
 
@@ -344,7 +391,9 @@ public sealed partial class StreamableHttpTransport : TransportEvents
         });
     }
 
-    private void ApplyHeaders(HttpRequestMessage request, bool includeSession, string? token = null)
+    private void ApplyHeaders(
+        HttpRequestMessage request, bool includeSession, string? token = null,
+        IReadOnlyDictionary<string, string>? extraHeaders = null)
     {
         if (_options.Headers is not null)
             foreach (var (name, value) in _options.Headers)
@@ -355,6 +404,15 @@ public sealed partial class StreamableHttpTransport : TransportEvents
             request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", _protocolVersion);
         if (!string.IsNullOrEmpty(token))
             request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
+        // MCP 2026-07-28 的消息头最后应用，覆盖同名自定义头（不能出现两个值）。
+        if (extraHeaders is not null)
+        {
+            foreach (var (name, value) in extraHeaders)
+            {
+                request.Headers.Remove(name);
+                request.Headers.TryAddWithoutValidation(name, value);
+            }
+        }
     }
 
     /// <summary>
@@ -370,7 +428,8 @@ public sealed partial class StreamableHttpTransport : TransportEvents
         Action<HttpRequestMessage> configure,
         string? body,
         bool includeSession,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? extraHeaders = null)
     {
         var onUnauthorized = _options.AuthProvider?.OnUnauthorized;
         for (var attempt = 0; ; attempt++)
@@ -379,7 +438,7 @@ public sealed partial class StreamableHttpTransport : TransportEvents
             configure(request);
             if (body is not null)
                 request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-            ApplyHeaders(request, includeSession);
+            ApplyHeaders(request, includeSession, extraHeaders: extraHeaders);
             var token = await ApplyAuthHeaderAsync(request, cancellationToken).ConfigureAwait(false);
             // 取令牌/恢复授权期间调用方可能已取消：此时代替 HttpClient 的 TaskCanceledException
             // 抛出 MCP 自己的中止错误，语义与上游一致。
@@ -437,11 +496,43 @@ public sealed partial class StreamableHttpTransport : TransportEvents
 
     private void CaptureSession(HttpResponseMessage response)
     {
+        if (_stateless) return;
         if (response.Headers.TryGetValues("Mcp-Session-Id", out var values))
         {
             var sessionId = values.FirstOrDefault();
             if (sessionId is not null) _sessionId = sessionId;
         }
+    }
+
+    /// <summary>HTTP 错误体里的 JSON-RPC 错误（无状态修订以 4xx 状态返回）。</summary>
+    private static JsonRpcErrorObject? JsonRpcErrorIn(string body)
+    {
+        try
+        {
+            if (JsonNode.Parse(body) is not JsonObject parsed
+                || parsed["jsonrpc"]?.GetValue<string>() != "2.0"
+                || parsed["error"] is not JsonObject error
+                || error["code"] is not JsonValue codeValue
+                || !codeValue.TryGetValue<long>(out var code)
+                || error["message"] is not JsonValue messageValue
+                || !messageValue.TryGetValue<string>(out var message))
+            {
+                return null;
+            }
+            return new JsonRpcErrorObject(code, message, error["data"]?.DeepClone());
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>与 TS <c>describeHttpFailure</c> 一致的失败文案。</summary>
+    private static string DescribeHttpFailure(int status, string body)
+    {
+        var snippet = body.Trim();
+        if (snippet.Length > 200) snippet = snippet[..200];
+        return $"MCP HTTP request failed with status {status}{(snippet.Length > 0 ? $": {snippet}" : "")}";
     }
 
     private async Task CheckResponseAsync(HttpResponseMessage response, CancellationToken cancellationToken)

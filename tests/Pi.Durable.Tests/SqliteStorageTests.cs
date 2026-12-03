@@ -106,7 +106,8 @@ public class SqliteStorageTests
                 var taskJson = await ReadJsonAsync(inspector, "SELECT record FROM tasks WHERE id = $id", taskId.Value);
                 Assert.Equal(JsonValueKind.Number, taskJson.GetProperty("id").ValueKind);
                 Assert.Equal("pending", taskJson.GetProperty("state").GetProperty("status").GetString());
-                Assert.Equal("\"test.task\"", await ReadStringAsync(inspector, "SELECT kind FROM tasks WHERE id = $id", taskId.Value));
+                // v1.8.0 起索引字符串以纯文本保存（此前是 JSON 字符串字面量）。
+                Assert.Equal("test.task", await ReadStringAsync(inspector, "SELECT kind FROM tasks WHERE id = $id", taskId.Value));
 
                 var submissionJson = await ReadJsonAsync(inspector, "SELECT record FROM submissions WHERE id = $id", submissionId.Value);
                 Assert.Equal("input", submissionJson.GetProperty("type").GetString());

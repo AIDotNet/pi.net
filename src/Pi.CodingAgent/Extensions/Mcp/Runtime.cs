@@ -412,12 +412,25 @@ public sealed class McpServerConnection : IMcpToolCaller, McpResourceServer
         State = McpServerState.Connecting;
         Changed();
         var retries = Entry.Config.Url is not null ? ConnectRetryDelaysMs : [];
+        // 只在服务器拒绝 initialize 时用无状态修订再试一次；超时不重试（服务器根本不认这个请求）。
+        McpClient.McpInitializeRejectedError? rejected = null;
         for (var attempt = 0; ; attempt++)
         {
             _stderrTail = null;
             try
             {
-                return await ConnectOnceAsync().ConfigureAwait(false);
+                return await ConnectOnceAsync(rejected is null ? null : McpProtocolMode.Stateless)
+                    .ConfigureAwait(false);
+            }
+            catch (McpClient.McpInitializeRejectedError error)
+                when (rejected is null
+                      && Entry.Config.Protocol is null or "auto"
+                      && Entry.Config.Url is null
+                      && error.DiscoverError is not McpTimeoutError)
+            {
+                rejected = error;
+                attempt--;
+                continue;
             }
             catch (Exception error)
             {
@@ -444,7 +457,7 @@ public sealed class McpServerConnection : IMcpToolCaller, McpResourceServer
         }
     }
 
-    private async Task<McpClient> ConnectOnceAsync()
+    private async Task<McpClient> ConnectOnceAsync(McpProtocolMode? protocol = null)
     {
         var fullPath = Path.GetFullPath(_cwd);
         var client = new McpClient(new McpClientOptions
@@ -452,6 +465,10 @@ public sealed class McpServerConnection : IMcpToolCaller, McpResourceServer
             Name = "pi",
             Version = Config.Version,
             RequestTimeoutMs = TimeoutMs,
+            Protocol = protocol ?? (Entry.Config.Protocol == "2026-07-28"
+                ? McpProtocolMode.Stateless
+                : McpProtocolMode.Auto),
+            LogLevel = _log is not null ? "info" : null,
             Roots = [new McpRoot(new Uri(fullPath).AbsoluteUri, Path.GetFileName(fullPath))],
         });
         var log = _log;
@@ -510,6 +527,13 @@ public sealed class McpServerConnection : IMcpToolCaller, McpResourceServer
             Error = null;
             _onTools(this);
             Changed();
+            // 无状态修订的工具列表变化只从 subscriptions/listen 流到达；只有声明了
+            // tools.listChanged 的服务器才需要保持订阅。
+            if (client.ProtocolVersion == McpStatelessProtocol.Version
+                && ToolsListChanged(capabilities))
+            {
+                _ = WatchToolChangesAsync(client);
+            }
             return client;
         }
         catch (Exception)
@@ -527,6 +551,57 @@ public sealed class McpServerConnection : IMcpToolCaller, McpResourceServer
             registration.Dispose();
         }
     }
+
+
+    /// <summary>
+    /// MCP 2026-07-28 的服务器只在 <c>subscriptions/listen</c> 流上发送工具列表变化。保持一条
+    /// 打开的流，结束后重开，并在重开后刷新工具（中间的变化已错过）。
+    /// </summary>
+    private async Task WatchToolChangesAsync(McpClient client)
+    {
+        long[] delays = [1_000, 5_000, 30_000];
+        var lastDelay = delays[^1];
+        var ends = 0;
+        bool Current() => ReferenceEquals(_client, client) && !Closed && client.State == ClientState.Connected;
+        for (var opened = 0; Current(); opened++)
+        {
+            var openedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            try
+            {
+                var subscription = await client.ListenAsync(
+                    new McpStatelessProtocol.SubscriptionFilter { ToolsListChanged = true },
+                    _shutdown.Token).ConfigureAwait(false);
+                if (subscription.Notifications.ToolsListChanged != true)
+                {
+                    subscription.Close();
+                    return;
+                }
+                if (opened > 0) _ = RefreshToolsAsync(client);
+                await subscription.Closed.ConfigureAwait(false);
+            }
+            catch
+            {
+                // 失败的订阅和结束的订阅一样，在下面重开。
+            }
+            ends = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - openedAt > lastDelay ? 1 : ends + 1;
+            if (ends - 1 >= delays.Length || !Current()) return;
+            try
+            {
+                await Task.Delay((int)delays[ends - 1], _shutdown.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>服务器能力里的 <c>tools.listChanged</c> 是否为 true。</summary>
+    private static bool ToolsListChanged(JsonObject? capabilities)
+        => capabilities?["tools"] is JsonObject tools
+            && tools["listChanged"] is JsonValue value
+            && value.TryGetValue<bool>(out var listChanged)
+            && listChanged;
 
     private InvalidOperationException ConnectFailed(Exception error)
     {

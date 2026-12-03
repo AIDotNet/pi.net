@@ -24,6 +24,7 @@ public static class DurableDocuments
 
     private static void ValidateDefinition(string kind, int version)
     {
+        DurableIds.CheckIdentity(DurableIds.Identity.DocumentKind, kind);
         // 对应 TS：version 必须是安全正整数（int 范围内恒满足 safe integer 上界）。
         if (version < 1)
             throw new ArgumentException($"Document {kind} version must be a positive integer", nameof(version));
@@ -64,7 +65,10 @@ public static class DurableDocuments
                 scope = new DocumentScope.TaskScope(OwnerId<TaskId<object?>>(args[index++], definition));
                 break;
         }
-        var key = definition.Family ? (string?)args[index++] : null;
+        // 键来自数据（名字、文本切片）：孤立代理项像 Chord 存储那样变成 U+FFFD，
+        // 让写入的键、记录里的键与每次查找的键是同一个字符串。
+        var key = definition.Family ? DurableIds.ToWellFormed((string?)args[index++] ?? "") : null;
+        if (key is not null) DurableIds.CheckIdentity(DurableIds.Identity.DocumentKey, key);
         var address = key is null
             ? new DocumentAddress { Kind = definition.Kind, Scope = scope }
             : new DocumentAddress { Kind = definition.Kind, Scope = scope, Key = key };

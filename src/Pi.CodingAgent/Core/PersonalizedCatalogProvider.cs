@@ -110,9 +110,10 @@ public sealed class PersonalizedCatalogProvider : IProvider, IImagesProvider, IC
 
     private async Task RefreshAsync(RefreshModelsContext context)
     {
-        var restored = (context.Stored?.Models ?? [])
-            .Where(model => model.Provider == Id)
-            .ToList();
+        var restored = MigrateOpenRouterChatImageApi(
+            (context.Stored?.Models ?? [])
+                .Where(model => model.Provider == Id)
+                .ToList());
 
         if (!await context.Publish(new ModelsPublication { Update = () => _personalModels = restored })
                 .ConfigureAwait(false))
@@ -156,7 +157,7 @@ public sealed class PersonalizedCatalogProvider : IProvider, IImagesProvider, IC
             var lastModified = RemoteCatalogProvider.ParseHttpDate(
                 RemoteCatalogProvider.ReadHeader(response, "last-modified"));
             if (context.Signal.IsCancellationRequested) return;
-            if (IsNewer(lastModified, _localGeneratedAt)) remote = parsed;
+            if (IsNewer(lastModified, _localGeneratedAt)) remote = MigrateOpenRouterChatImageApi(parsed);
         }
 
         var personalized = await _personalize(RemoteCatalogProvider.MergeModels(BuiltinModels(), remote), context)
@@ -172,6 +173,21 @@ public sealed class PersonalizedCatalogProvider : IProvider, IImagesProvider, IC
             },
             Update = () => _personalModels = personalized,
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 把 pi 1.7.0 及更早保存的 OpenRouter 列表（那时 <c>openrouter-images</c> 指 chat completions
+    /// 图片 API）改写成 <c>openrouter-chat-images</c>。<c>openrouter-images</c> 现在是
+    /// <c>POST /images</c>，旧列表会把 chat-only 图片模型发到那里，直到下次联网刷新（print 模式从不刷新）。
+    /// 改名后保存的列表一定含 <c>openrouter-chat-images</c>，所以「有图片模型却没有它」就是旧列表。
+    /// </summary>
+    internal static IReadOnlyList<ModelSpec> MigrateOpenRouterChatImageApi(IReadOnlyList<ModelSpec> models)
+    {
+        if (!models.Any(model => model.Api == "openrouter-images")) return models;
+        if (models.Any(model => model.Api == "openrouter-chat-images")) return models;
+        return [.. models.Select(model => model.Api == "openrouter-images"
+            ? model with { Api = "openrouter-chat-images" }
+            : model)];
     }
 
     /// <summary>pi.dev 目录是否比随包发布的模型数据更新。对应 TS <c>isNewer</c>。</summary>

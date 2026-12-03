@@ -1018,6 +1018,10 @@ public partial class AgentSession
                         Emit(new AgentSessionEvent.EntryAppendedEvent(entry));
                     }
                 },
+                AppendUsage = usage =>
+                    Emit(new AgentSessionEvent.EntryAppendedEvent(
+                        SessionManager.AppendUsage(
+                            usage.Kind, usage.Provider, usage.Model, usage.Usage, usage.Note))),
                 SetSessionName = SetSessionName,
                 GetSessionName = () => SessionManager.GetSessionName(),
                 SetLabel = (entryId, label) => SessionManager.AppendLabelChange(entryId, label),
@@ -1526,9 +1530,12 @@ public partial class AgentSession
         ThrowIfTreeNavigationBlocked(IsStreaming, IsCompacting, _promptPreflightCount > 0);
 
         var oldLeafId = SessionManager.GetLeafId();
-
-        // No-op if already at target
-        if (targetId == oldLeafId)
+        var targetEntry = SessionManager.GetEntry(targetId)
+            ?? throw new InvalidOperationException($"Entry {targetId} not found");
+        // 目标位置在判空之前算：选中的用户/自定义消息在叶子上时叶子移到父节点，不是空操作；
+        // 父节点就是叶子时仍要回填文本。
+        var leaf = ResolveTreeNavigationLeaf(targetEntry, targetId);
+        if (targetId == oldLeafId && leaf.NewLeafId == targetId)
         {
             return new NavigateTreeResult(null, Cancelled: false);
         }
@@ -1539,11 +1546,10 @@ public partial class AgentSession
             throw new InvalidOperationException("No model available for summarization");
         }
 
-        var targetEntry = SessionManager.GetEntry(targetId)
-            ?? throw new InvalidOperationException($"Entry {targetId} not found");
-
-        // Collect entries to summarize (from old leaf to common ancestor)
-        var collected = BranchSummarization.CollectEntriesForBranchSummary(SessionManager, oldLeafId, targetId);
+        // 汇总从旧叶到与新叶的公共祖先之间的条目：选中的用户/自定义消息也离开上下文，
+        // 与分支其余部分一起汇总。
+        var collected = BranchSummarization.CollectEntriesForBranchSummary(
+            SessionManager, oldLeafId, leaf.NewLeafId);
 
         var customInstructions = options.CustomInstructions;
         var replaceInstructions = options.ReplaceInstructions;
@@ -1655,7 +1661,6 @@ public partial class AgentSession
             }
 
             // Determine the new leaf position based on target type
-            var leaf = ResolveTreeNavigationLeaf(targetEntry, targetId);
             var newLeafId = leaf.NewLeafId;
             var editorText = leaf.EditorText;
 

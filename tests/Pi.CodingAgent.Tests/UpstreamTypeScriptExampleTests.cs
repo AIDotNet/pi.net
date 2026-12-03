@@ -224,6 +224,7 @@ public sealed class UpstreamTypeScriptExampleTests(ITestOutputHelper output)
                 SendMessage = (_, _) => { },
                 SendUserMessage = (_, _) => { },
                 AppendEntry = (type, data) => entries?.Add((type, data)),
+                AppendUsage = _ => { },
                 SetSessionName = _ => { },
                 GetSessionName = () => null,
                 SetLabel = (_, _) => { },

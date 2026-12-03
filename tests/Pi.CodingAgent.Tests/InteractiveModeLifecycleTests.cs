@@ -24,9 +24,9 @@ public sealed class InteractiveModeLifecycleTests
             InteractiveModeLifecycle.FormatResumeCommand(
                 isTty: true,
                 isPersisted: true,
-                sessionFile: "/tmp/s.jsonl",
+                sessionFile: "/default/s1.jsonl",
                 sessionFileExists: true,
-                usesDefaultSessionDir: true,
+                customSessionDir: null,
                 sessionDir: "/default",
                 sessionId: "s1",
                 appName: App));
@@ -49,7 +49,7 @@ public sealed class InteractiveModeLifecycleTests
             isPersisted,
             sessionFile,
             sessionFileExists,
-            usesDefaultSessionDir: true,
+            customSessionDir: null,
             sessionDir: "/default",
             sessionId: "s1",
             appName: App));
@@ -63,9 +63,9 @@ public sealed class InteractiveModeLifecycleTests
             InteractiveModeLifecycle.FormatResumeCommand(
                 isTty: true,
                 isPersisted: true,
-                sessionFile: "/tmp/s.jsonl",
+                sessionFile: "/plain/s1.jsonl",
                 sessionFileExists: true,
-                usesDefaultSessionDir: false,
+                customSessionDir: "/plain",
                 sessionDir: "/plain",
                 sessionId: "s1",
                 appName: App));
@@ -80,10 +80,27 @@ public sealed class InteractiveModeLifecycleTests
             InteractiveModeLifecycle.FormatResumeCommand(
                 isTty: true,
                 isPersisted: true,
-                sessionFile: "/tmp/s.jsonl",
+                sessionFile: "/my dir/s1.jsonl",
                 sessionFileExists: true,
-                usesDefaultSessionDir: false,
+                customSessionDir: "/my dir",
                 sessionDir: "/my dir",
+                sessionId: "s1",
+                appName: App));
+    }
+
+    [Fact]
+    public void ASessionOpenedOutsideTheSessionDirResumesByPath()
+    {
+        // 从别处打开的会话：id 只在会话目录里找得到，恢复命令改用文件路径（上游 1.8.0）。
+        Assert.Equal(
+            "pi --session /elsewhere/s1.jsonl",
+            InteractiveModeLifecycle.FormatResumeCommand(
+                isTty: true,
+                isPersisted: true,
+                sessionFile: "/elsewhere/s1.jsonl",
+                sessionFileExists: true,
+                customSessionDir: null,
+                sessionDir: "/default",
                 sessionId: "s1",
                 appName: App));
     }

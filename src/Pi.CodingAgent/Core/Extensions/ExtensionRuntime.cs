@@ -46,6 +46,8 @@ public interface IExtensionRuntime
 
     void AppendEntry(string customType, object? data);
 
+    void AppendUsage(UsageRecord record);
+
     void SetSessionName(string name);
 
     string? GetSessionName();

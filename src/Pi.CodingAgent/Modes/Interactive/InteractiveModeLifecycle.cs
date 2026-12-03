@@ -27,7 +27,7 @@ public static class InteractiveModeLifecycle
         bool isPersisted,
         string? sessionFile,
         bool sessionFileExists,
-        bool usesDefaultSessionDir,
+        string? customSessionDir,
         string sessionDir,
         string sessionId,
         string appName)
@@ -43,14 +43,17 @@ public static class InteractiveModeLifecycle
         }
 
         var args = new List<string> { appName };
-        if (!usesDefaultSessionDir)
+        if (customSessionDir is not null)
         {
             args.Add("--session-dir");
-            args.Add(InteractiveModeSupport.QuoteIfNeeded(sessionDir));
+            args.Add(InteractiveModeSupport.QuoteIfNeeded(customSessionDir));
         }
 
+        // 会话 id 只在会话目录里才找得到；从别处打开的会话按路径恢复（上游 1.8.0）。
+        var inSessionDir = sessionFile is not null
+            && Paths.PathsEqual(Path.GetDirectoryName(sessionFile) ?? "", sessionDir);
         args.Add("--session");
-        args.Add(sessionId);
+        args.Add(inSessionDir ? sessionId : sessionFile!);
         return string.Join(" ", args);
     }
 

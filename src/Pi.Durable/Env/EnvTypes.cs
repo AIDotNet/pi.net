@@ -250,6 +250,13 @@ public interface IFileSystem
     /// <summary>冲刷文件内容与元数据，保证打开的句柄能取回它们。</summary>
     Task<Result<Unit, FileError>> FlushFileAsync(string path, Context context);
 
+    /// <summary>
+    /// 把目录的名字列表刷到磁盘：其中新建、改名或删除的文件，以及新建的子目录，在返回后能
+    /// 熬过掉电或系统崩溃。只刷该目录本身，不含父目录（新建目录的父目录由调用方各自冲刷）。
+    /// <c>CreateDir</c> 不冲刷任何东西。不是目录的路径以 <c>not_directory</c> 失败。
+    /// </summary>
+    Task<Result<Unit, FileError>> FlushDirAsync(string path, Context context);
+
     Task<Result<Unit, FileError>> RenameFileAsync(string sourcePath, string destinationPath, Context context);
 
     Task<Result<FileInfo, FileError>> FileInfoAsync(string path, Context context);

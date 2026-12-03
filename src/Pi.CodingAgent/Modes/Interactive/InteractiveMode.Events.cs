@@ -152,7 +152,7 @@ public partial class InteractiveMode
             isPersisted: SessionManager.IsPersisted(),
             sessionFile: sessionFile,
             sessionFileExists: sessionFile is not null && File.Exists(sessionFile),
-            usesDefaultSessionDir: SessionManager.UsesDefaultSessionDir(),
+            customSessionDir: SessionManager.GetCustomSessionDir(),
             sessionDir: SessionManager.GetSessionDir(),
             sessionId: SessionManager.GetSessionId(),
             appName: Config.AppName);
@@ -1257,8 +1257,9 @@ public partial class InteractiveMode
                 _ui.RequestRender();
                 break;
 
-            case UsageEntry usage when usage.Kind == "cache_warm":
-                AddCacheWarmingUsage(usage);
+            case UsageEntry usage:
+                // 每条用量条目都会改变页脚总计；只有 cache warming 有 transcript 通报。
+                if (usage.Kind == "cache_warm") AddCacheWarmingUsage(usage);
                 _ui.RequestRender();
                 break;
 

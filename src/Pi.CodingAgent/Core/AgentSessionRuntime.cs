@@ -185,7 +185,8 @@ public sealed class AgentSessionRuntime
         }
 
         var previousSessionFile = Session.SessionFile;
-        var sessionManager = SessionManager.Open(sessionPath, null, options?.CwdOverride);
+        var sessionManager = SessionManager.Open(
+            sessionPath, Session.SessionManager.GetCustomSessionDir(), options?.CwdOverride);
         SessionCwd.AssertSessionCwdExists(sessionManager, Cwd);
         await TeardownCurrentAsync(SessionEventReason.Resume, sessionManager.GetSessionFile());
         Apply(await _createRuntime(new CreateAgentSessionRuntimeOptions
@@ -209,7 +210,7 @@ public sealed class AgentSessionRuntime
         }
 
         var previousSessionFile = Session.SessionFile;
-        var sessionDir = Session.SessionManager.GetSessionDir();
+        var sessionDir = Session.SessionManager.GetCustomSessionDir();
         var sessionManager = Session.SessionManager.IsPersisted()
             ? SessionManager.Create(Cwd, sessionDir)
             : SessionManager.InMemory(Cwd);
@@ -252,7 +253,7 @@ public sealed class AgentSessionRuntime
         if (Session.SessionManager.IsPersisted())
         {
             var currentSessionFile = RequirePersistedSessionFile(Session.SessionFile, persisted: true);
-            var sessionDir = Session.SessionManager.GetSessionDir();
+            var sessionDir = Session.SessionManager.GetCustomSessionDir();
             if (target.TargetLeafId is null)
             {
                 var freshManager = SessionManager.Create(Cwd, sessionDir);
@@ -270,7 +271,8 @@ public sealed class AgentSessionRuntime
             }
 
             RequireSavedSessionFile(currentSessionFile);
-            var branchedManager = SessionManager.Open(currentSessionFile, sessionDir);
+            // 保留会话运行的 cwd；它在「continue in current cwd」后与头里的不同。
+            var branchedManager = SessionManager.Open(currentSessionFile, sessionDir, Cwd);
             RequireForkedSessionPath(branchedManager.CreateBranchedSession(target.TargetLeafId));
             await TeardownCurrentAsync(SessionEventReason.Fork, branchedManager.GetSessionFile());
             Apply(await _createRuntime(new CreateAgentSessionRuntimeOptions
@@ -325,7 +327,8 @@ public sealed class AgentSessionRuntime
         var previousSessionFile = Session.SessionFile;
         CopyImportedJsonl(resolvedPath, destination.DestinationPath, destination.SourceAlreadyStored);
 
-        var sessionManager = SessionManager.Open(destination.DestinationPath, sessionDir, cwdOverride);
+        var sessionManager = SessionManager.Open(
+            destination.DestinationPath, Session.SessionManager.GetCustomSessionDir(), cwdOverride);
         SessionCwd.AssertSessionCwdExists(sessionManager, Cwd);
         await TeardownCurrentAsync(SessionEventReason.Resume, sessionManager.GetSessionFile());
         Apply(await _createRuntime(new CreateAgentSessionRuntimeOptions

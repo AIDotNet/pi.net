@@ -68,6 +68,11 @@ public sealed class JsonlStorage : IStorage
     private readonly string directory;
     private readonly string mainPath;
     private readonly bool fsync;
+    /// <summary>
+    /// 名字已在磁盘上且已 fsync 的 sidecar 文件：打开时列出，或某次提交冲刷过目录。
+    /// 回收改名/删除后移除，因此下一次向它追加的提交会先冲刷目录再写标记。
+    /// </summary>
+    private readonly HashSet<string> durableSidecars = new(StringComparer.Ordinal);
     private readonly bool readOnly;
     private readonly MemoryStorage memory = new();
     private readonly HashSet<long> currentOnlyDocuments = [];
@@ -102,9 +107,19 @@ public sealed class JsonlStorage : IStorage
         if (!absolute.IsOk) throw ErrorFromFile("path resolution", absolute.Error);
         if (!options.ReadOnly)
         {
+            var made = options.Fsync
+                ? await MissingDirectoriesAsync(fs, absolute.Value).ConfigureAwait(false)
+                : new List<string>();
             var created = await fs.CreateDirAsync(
                 absolute.Value, new CreateDirOptions { Recursive = true }, DefaultContext).ConfigureAwait(false);
             if (!created.IsOk) throw ErrorFromFile("directory creation", created.Error);
+            // 新建目录的名字在父目录里，只有冲刷父目录才会落盘；打开中途停下则留给系统回写。
+            foreach (var dir in made)
+            {
+                var parent = await ParentOfAsync(fs, dir).ConfigureAwait(false);
+                var flushed = await fs.FlushDirAsync(parent, DefaultContext).ConfigureAwait(false);
+                if (!flushed.IsOk) throw ErrorFromFile("flush of a new directory's parent", flushed.Error);
+            }
         }
 
         var mainPath = await fs.JoinPathAsync([absolute.Value, MainFile], DefaultContext).ConfigureAwait(false);
@@ -161,6 +176,14 @@ public sealed class JsonlStorage : IStorage
                 {
                     var flushed = await fs.FlushFileAsync(path, DefaultContext).ConfigureAwait(false);
                     if (!flushed.IsOk) throw Poison(ErrorFromFile($"flush of {file}", flushed.Error));
+                }
+                // 本次新建（或被回收替换）的 sidecar 内容已落盘、名字还没有：
+                // 熬过它的标记若先落盘，下次打开会当作损坏。
+                if (sidecars.Any(sidecar => !durableSidecars.Contains(sidecar.File)))
+                {
+                    var flushed = await fs.FlushDirAsync(directory, DefaultContext).ConfigureAwait(false);
+                    if (!flushed.IsOk) throw Poison(ErrorFromFile("flush of the storage directory", flushed.Error));
+                    foreach (var (file, _, _) in sidecars) durableSidecars.Add(file);
                 }
             }
             var marker = await fs.AppendFileAsync(mainPath, encoded.Marker, DefaultContext).ConfigureAwait(false);
@@ -422,6 +445,8 @@ public sealed class JsonlStorage : IStorage
 
     private async Task ReplaceSidecarAsync(string file, string content)
     {
+        // 掉电后磁盘上的名字可能还是旧的，直到目录再次被冲刷。
+        durableSidecars.Remove(file);
         var path = await fs.JoinPathAsync([directory, file], DefaultContext).ConfigureAwait(false);
         if (!path.IsOk) return;
         if (content.Length == 0)
@@ -471,6 +496,18 @@ public sealed class JsonlStorage : IStorage
             .Select(info => info.Name)
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToList();
+        if (fsync && !readOnly)
+        {
+            // 先建 main.jsonl 并冲刷目录，让每个名字在任何标记落盘前就在磁盘上：
+            // 回收会依据 main 里的标记销毁记录。
+            var made = await fs.AppendFileAsync(mainPath, "", DefaultContext).ConfigureAwait(false);
+            if (!made.IsOk) throw ErrorFromFile($"creation of {MainFile}", made.Error);
+            // 列出的名字可能只在内存里（提交冲刷目录前进程崩溃）；这次冲刷把恢复删除后的
+            // 每个名字放进磁盘。
+            var flushed = await fs.FlushDirAsync(directory, DefaultContext).ConfigureAwait(false);
+            if (!flushed.IsOk) throw ErrorFromFile("flush of the storage directory", flushed.Error);
+            foreach (var file in sidecarFiles) durableSidecars.Add(file);
+        }
 
         var parsedFiles = new Dictionary<string, ParsedFile<JsonlSidecarRecord>>(StringComparer.Ordinal);
         var recordByKey = new Dictionary<string, ParsedLine<JsonlSidecarRecord>>(StringComparer.Ordinal);
@@ -864,6 +901,32 @@ public sealed class JsonlStorage : IStorage
     {
         if (closed) throw new InvalidOperationException("JsonlStorage is closed");
         if (poisonError is not null) throw poisonError;
+    }
+
+    /// <summary>从 <paramref name="path"/> 向上、尚不存在的目录（最深的在前）。</summary>
+    private static async Task<List<string>> MissingDirectoriesAsync(IFileSystem fs, string path)
+    {
+        var missing = new List<string>();
+        for (var dir = path; ;)
+        {
+            var exists = await fs.ExistsAsync(dir, DefaultContext).ConfigureAwait(false);
+            if (!exists.IsOk) throw ErrorFromFile("directory check", exists.Error);
+            if (exists.Value) return missing;
+            missing.Add(dir);
+            var parent = await ParentOfAsync(fs, dir).ConfigureAwait(false);
+            if (parent == dir) return missing;
+            dir = parent;
+        }
+    }
+
+    /// <summary><paramref name="dir"/> 的绝对父路径（根目录返回自身）。</summary>
+    private static async Task<string> ParentOfAsync(IFileSystem fs, string dir)
+    {
+        var joined = await fs.JoinPathAsync([dir, ".."], DefaultContext).ConfigureAwait(false);
+        if (!joined.IsOk) throw ErrorFromFile("path join", joined.Error);
+        var absolute = await fs.AbsolutePathAsync(joined.Value, DefaultContext).ConfigureAwait(false);
+        if (!absolute.IsOk) throw ErrorFromFile("path resolution", absolute.Error);
+        return absolute.Value;
     }
 
     private static Exception ErrorFromFile(string action, FileError error)

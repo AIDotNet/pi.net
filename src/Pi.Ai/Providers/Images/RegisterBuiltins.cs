@@ -20,6 +20,15 @@ public static class RegisterBuiltins
             => OpenRouterImages.GenerateImages(model, context, options, cancellationToken: cancellationToken);
     }
 
+    private sealed class OpenRouterChatImagesProvider : IImagesApiProvider
+    {
+        public string Api => "openrouter-chat-images";
+
+        public Task<AssistantImages> GenerateImagesAsync(ModelSpec model, ImagesContext context,
+            ImagesOptions? options, CancellationToken cancellationToken)
+            => OpenRouterChatImages.GenerateImages(model, context, options, cancellationToken: cancellationToken);
+    }
+
     private sealed class PiImageProvider : IImagesApiProvider
     {
         public string Api => "pi-image";
@@ -32,6 +41,7 @@ public static class RegisterBuiltins
     /// <summary>注册全部内置图片 API。</summary>
     public static void RegisterAll()
     {
+        ImagesApiRegistry.Register(new OpenRouterChatImagesProvider());
         ImagesApiRegistry.Register(new OpenRouterImagesProvider());
         ImagesApiRegistry.Register(new PiImageProvider());
     }

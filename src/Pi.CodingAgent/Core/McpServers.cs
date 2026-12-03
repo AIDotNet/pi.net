@@ -222,6 +222,13 @@ public static partial class McpServers
             return McpServerValidation.Failed($"server \"{name}\": timeout must be a positive number of seconds");
         }
 
+        var protocol = ReadString(value, "protocol");
+        if (value.ContainsKey("protocol") && protocol is not ("auto" or "2026-07-28"))
+        {
+            return McpServerValidation.Failed(
+                $"server \"{name}\": protocol must be \"auto\" or \"2026-07-28\"");
+        }
+
         if (type == "sse")
         {
             return McpServerValidation.Failed(
@@ -445,6 +452,9 @@ public sealed class McpServerConfig(JsonObject value)
     public double? Timeout => Value["timeout"] is JsonValue value && value.TryGetValue<double>(out var number)
         ? number
         : null;
+
+    /// <summary>MCP 协议修订：<c>auto</c>（默认）或 <c>2026-07-28</c>（只讲无状态修订）。</summary>
+    public string? Protocol => Read("protocol");
 
     public JsonObject? ToolExposure => Value["toolExposure"] as JsonObject;
 

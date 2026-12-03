@@ -7,6 +7,119 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 
 （暂无。）
 
+## [1.8.0] - 2026-12-03
+
+跟随上游 `v1.7.0`（`fb0fe82353`）..`v1.8.0`（2026-12-03）的对齐移植；该区间共 **1368** 个上游提交，
+其中触及端口已迁移 package 的 **441** 个（chord 348、coding-agent 44、durable 31、ai 30、tui 13、
+mcp 10、env 5、codemode 4、agent 2、schema 2、telemetry 2、evals 1）。逐条处置见
+`docs/v1.8.0-disposition.md`，落地细节见 `docs/upstream-1.8.0-delta.md`。端口发布版本提升到
+**1.8.0**（`Directory.Build.props`、`src/Pi.CodingAgent/Assets/package.json`、CLI `--version` 三者一致）。
+
+### MCP 2026-07-28 无状态协议（v1.8.0 头条）
+
+- **`server/discover` 与协议选择**：`McpClient` 新增 `protocol` 选项（`auto` / `2026-07-28`）。
+  `auto` 仍先发 `initialize`；只有服务器拒绝它（无状态专用错误码或 `initialize` 以无状态版本应答）时
+  才用 `server/discover`。两者都失败抛 `McpInitializeRejectedError`，stdio 服务器在拒绝后退出时
+  以无状态修订重新启动一次进程（`mcp.json` 的 `protocol` 可强制）。
+- **请求元数据**：无状态请求在 `_meta` 里携带 `io.modelcontextprotocol/{protocolVersion,clientInfo,
+  clientCapabilities,logLevel}`；`logLevel` 来自客户端选项（pi 在挂日志时用 `info`）。
+- **HTTP 头**：`Mcp-Method`、`Mcp-Name` 与工具参数 `Mcp-Param-*`（`x-mcp-header` 标注，含
+  Base64 编码规则）；头与请求体不一致（`-32020`）时重新列举工具再发一次。标注不合法的工具在
+  HTTP 传输上被排除并通过错误监听器报告。
+- **多轮请求与订阅**：结果 `resultType: input_required` 用 `roots/list` 等处理器回答并重发（最多
+  16 轮）；扩展结果类型交给 `onExtensionResult`。`subscriptions/listen` 流带确认与结束语义，
+  `notifications/cancelled` 也用于结束订阅；流式 HTTP 传输不再捕获会话、4xx 的 JSON-RPC 错误体
+  作为错误响应分发。
+- **mcp.json**：服务器条目新增 `protocol`（`auto` / `2026-07-28`）；发布
+  `Assets/schemas/mcp.schema.json`（含 `$schema`、`autoEnableCodemode` 与三类条目）。
+- 内置 MCP 扩展：无状态连接在 `tools.listChanged` 时保持 `subscriptions/listen`，
+  以 1s/5s/30s 退避重开并刷新工具；stdio 重启仅在确认服务器拒绝 `initialize` 且不是超时时进行。
+
+### 图片与分类 API
+
+- **`openrouter-images` 改为 `POST /api/v1/images`**：`{ model, prompt, response_format:"b64_json",
+  aspect_ratio?, resolution?, input_references? }`，解析 `data[].b64_json`（data URL 或
+  `media_type`）、`usage`（可只报 `cost`，无 `is_byok`）。
+- **chat completions 图片改名 `openrouter-chat-images`**：保留 v1.7.0 的 `image_config`、
+  modalities、finish_reason 校验与 usage 解析；旧模型存储里的 `openrouter-images` 在加载时迁移。
+- 目录重导后 OpenRouter 的图片模型按上游分配两个 API（56 个 `POST /images`、12 个 chat）。
+- Baseten 与 OpenCode Go 增加 System One 分类器（`classifiers`），决策模型随目录出现；
+  OpenCode Go 补齐 `google-generative-ai` chat 分派。
+- `Application` 公共辅助：OpenRouter 错误信封、data URL、用量解析抽到 `OpenRouterImageShared`。
+
+### 会话、提示词与扩展
+
+- **`SessionManager` 会话目录语义**：`Open(path)` 不再从文件父目录推导会话目录，而是用会话 cwd
+  的默认目录；新增 `GetCustomSessionDir()`，`UsesDefaultSessionDir()` 改为「没有自定义目录」。
+  打开会话不再创建目录，目录在写第一个会话文件时创建；`/new`、`/fork`、`/clone` 使用自定义目录。
+  恢复命令在会话文件位于会话目录之外时用文件路径而不是会话 id。
+- **prompt 预检重排**：流式期间发来的提示词在 input 处理器与模板展开之后直接按
+  `streamingBehavior` 排队，不再要求模型与凭据；鉴权后再次检查流式状态，同一 tick 的第二个
+  prompt 排进第一个运行（上游 #12186），不会启动第二个 run。
+- **`pi.appendUsage()`**：扩展可记录会话消息不携带的用量（如子代理），写入 `usage` 条目并刷新页脚
+  总计；`UsageEntry` 的任意 `kind` 都会触发重绘，只有 `cache_warm` 有 transcript 通报。
+- **树导航**：选中当前叶上的用户/自定义消息会把叶子移到父节点并回填编辑器；分支摘要包含该消息
+  （`collectEntriesForBranchSummary` 接受可空新叶）。
+- **终端丢失**：DEAD_TERMINAL 错误记录 `terminal_lost` 崩溃并执行有上限（5 s）的会话收尾，
+  退出码 129；下次启动提示「terminal went away」并建议 `/resume`。Windows 控制台关闭也走 SIGHUP。
+- **shell 命令传输**：Windows 上的 Git Bash/MSYS2/Cygwin 改用 `PI_BASH_COMMAND` 环境变量
+  （`commandTransport: "env"`），避免 >8 KB 命令被 Cygwin 命令行截断；`getShellConfig()` 暴露该变量名。
+- **WSL**：判定统一为 `WSL_DISTRO_NAME`/`WSL_INTEROP` 加 `/proc/version` 回退；键位、剪贴板与
+  footer 共用。
+- **llama.cpp**：router autoload 打开时任何未加载模型都可选（含 Hugging Face 缓存与
+  `--models-dir`）；未加载模型的上下文取 `context_length`。
+- **skills**：加载 `SKILL.md` 时复制名称/描述（V8 切片保活整个文件的 TS 修复；.NET 字符串天然复制）。
+
+### 模型目录与请求
+
+- 42 份 `ModelData/*.json` 按 **上游 v1.8.0 发布包**（`@earendil-works/pi-ai@1.8.0` 的
+  `providers/data`）重导并重算 `.manifest.json`：总条目 1735 → **1845**（chat 1615 → 1666）。
+  新增 Gemini 4、Claude Fable 5.x、OpenRouter `POST /images` 模型、Baseten/OpenCode 决策模型等；
+  退役 `qwen4-max-preview`、`kimi-k2.7-code`、`claude-sonnet-4-5` 等。
+- **OpenRouter 空响应**：`native_finish_reason` 记录进 `rawStopReason`；`stop` +
+  `MALFORMED_RESPONSE` 且无可见输出时改为可重试错误（不再维护 clean-stop 白名单）。
+- **重试**：Bedrock `Throttling error:`、`upstream SSE stream failed`、Google
+  `Provider stopped with: MALFORMED_RESPONSE` 归入可重试；OpenCode Go 的
+  `decoded body exceeds N bytes` 识别为上下文溢出。
+- **Google**：thought signature 接受 URL-safe base64；`MALFORMED_RESPONSE` /
+  `MISSING_THOUGHT_SIGNATURE` 等错误 finish reason 补齐。
+- **Codex WebSocket**：续写请求不再携带 `max_output_tokens`（输出上限变化不应改变续写响应）。
+- **OpenAI completions**：`reasoning_details` 流式增量按 `index` 合并，signature-only 的
+  `reasoning.text` 增量为合法条目（`text: ""`）。
+
+### TUI、codemode 与 durable
+
+- **键位**：`shift+backspace` / `shift+delete` 进入默认删除绑定；`decodePrintableKey` 同时解码
+  Kitty CSI-u 与 xterm `modifyOtherKeys`（C0/DEL/C1 一律拒绝），Input、树搜索与编辑器共用。
+- **Input.setValue**：替换值成为一次撤销步、光标移到末尾（与 `Editor.setText` 一致）。
+- **screen**：`TERM=screen*` 不再凭继承的 `COLORTERM` 启用真彩色，只有 `-direct` 后缀算；
+  `PI_TRUE_COLOR` / `terminal.trueColor` 仍可显式打开。
+- **Markdown**：引用内的 HTML/LaTeX 块与列表首行前缀使用引用样式。
+- **fd 补全**：查询前加 `--`，以 `-` 开头的查询不再被当作选项。
+- **codemode**：脚本包裹改为 `(async () => { ... })`，声明 `const tools`/`console` 不再触发
+  `invalid redefinition of parameter name`；`models.classify()` / `generateImages()` 传会话 id。
+- **durable**：`FileSystem.flushDir`（POSIX `fsync` 目录、Windows `FlushFileBuffers`）用于 JSONL
+  目录与 sidecar 名字落盘；SQLite 索引字符串改纯文本（迁移 v3 先拒绝孤立代理项/NUL）；任务、
+  请求 ID、文档 kind/key 在入口校验；观察者注册不再用闭包捕获修订（内存修复）。
+- **env**：`Connection` 支持注入传输（`Transport`/`TransportEvents`），SSH 增加 `runDaemon`；
+  远程 `flushDir` 走 `fsyncdir`。
+
+### 其他修复
+
+- **OAuth 回调**：回调服务器关闭时同时 `Stop` + `Close`，断开浏览器的预连接/keep-alive，
+  避免同一进程的第二次登录收到旧回调而报 `State mismatch`（上游 #12724）。
+- **图片预处理**：声明类型与字节不符、或 EXIF 方向不是 1 时强制重编码，不再把错误类型或
+  未摆正的图片原样发给 provider（上游 1.8.0 的 `mayReturnAsIs`）。
+- **durable 读取**：`scanTasks`、`submissionByRequest`、`findDocument`、`scanDocuments` 在进入
+  后端前校验身份，孤立代理项/NUL/空请求 ID 不会拿去匹配纯文本索引。
+
+### 验证
+
+`dotnet build Pi.slnx -c Release` 零警告零错误；全量门禁 11 个测试工程（`Pi.Ai.Tests` 1094、
+`Pi.Tui.Tests` 23,991、`Pi.CodingAgent.Tests` 5,414、`Pi.Durable.Tests` 625 等）。TUI 的
+`input-corpus.json` 用上游 v1.8.0 的 `@earendil-works/pi-tui` 重新生成 keys（476）与 mouse
+（1,642）向量；模型目录用上游发布包的 `providers/data` 冻结快照（而非联网源）重导。
+
 ## [1.7.0] - 2026-11-27
 
 跟随上游 `v1.6.0`（`faac58588`）..`v1.7.0`（`fb0fe82353`）的对齐移植；该区间共 896 个上游提交，

@@ -86,7 +86,7 @@ public static class BranchSummarization
     /// 对应 TS <c>collectEntriesForBranchSummary</c>。
     /// </summary>
     public static CollectEntriesResult CollectEntriesForBranchSummary(
-        SessionManager session, string? oldLeafId, string targetId)
+        SessionManager session, string? oldLeafId, string? newLeafId)
     {
         if (oldLeafId is null)
         {
@@ -95,7 +95,8 @@ public static class BranchSummarization
 
         // 找公共祖先（两条路径上都存在的最深节点）。
         var oldPath = session.GetBranch(oldLeafId).Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
-        var targetPath = session.GetBranch(targetId);
+        // 根的新叶路径为空：GetBranch(null) 会返回当前分支。
+        var targetPath = newLeafId is null ? [] : session.GetBranch(newLeafId);
 
         // targetPath 是根优先的，倒序找最深公共祖先。
         string? commonAncestorId = null;

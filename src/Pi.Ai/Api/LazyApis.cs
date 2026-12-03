@@ -258,6 +258,12 @@ public static class LazyApis
             OpenRouterImages.GenerateImages(model, context, options, cancellationToken: cancellationToken),
     };
 
+    public static ProviderImages OpenRouterChatImagesApi() => new()
+    {
+        GenerateImages = (model, context, options, cancellationToken) =>
+            OpenRouterChatImages.GenerateImages(model, context, options, cancellationToken: cancellationToken),
+    };
+
     /// <summary>TypeSafe System One 分类 API。对应 TS <c>typesafeSystemOneApi()</c>。</summary>
     public static ProviderClassifier TypesafeSystemOneApi() => new()
     {

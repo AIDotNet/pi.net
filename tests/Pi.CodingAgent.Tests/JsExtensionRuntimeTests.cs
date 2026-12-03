@@ -341,6 +341,7 @@ public sealed class JsExtensionRuntimeTests
                 SendMessage = (_, _) => { },
                 SendUserMessage = (_, _) => { },
                 AppendEntry = (type, data) => recorder.Entries.Add((type, data)),
+                AppendUsage = _ => { },
                 SetSessionName = name => recorder.SessionName = name,
                 GetSessionName = () => recorder.SessionName,
                 SetLabel = (_, _) => { },

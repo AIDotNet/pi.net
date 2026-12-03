@@ -87,6 +87,8 @@ namespace Pi.CodingAgent;
 [JsonSerializable(typeof(Pi.CodingAgent.Core.LabelEntry))]
 [JsonSerializable(typeof(Pi.CodingAgent.Core.SessionInfoEntry))]
 [JsonSerializable(typeof(Pi.CodingAgent.Core.FileEntry))]
+[JsonSerializable(typeof(Pi.Ai.Types.Usage))]
+[JsonSerializable(typeof(Pi.Ai.Types.UsageCost))]
 [JsonSerializable(typeof(Pi.Ai.Types.AssistantMessageEvent.Start))]
 [JsonSerializable(typeof(Pi.Ai.Types.AssistantMessageEvent.TextStart))]
 [JsonSerializable(typeof(Pi.Ai.Types.AssistantMessageEvent.TextDelta))]

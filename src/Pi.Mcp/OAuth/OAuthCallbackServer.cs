@@ -154,7 +154,10 @@ public sealed class OAuthCallbackServer : IAsyncDisposable
         foreach (var completion in pending)
             completion.TrySetException(new InvalidOperationException("OAuth callback server closed"));
         _shutdown.Cancel();
+        // Stop 只停止接收；Close 断开浏览器的预连接/keep-alive 连接，避免下一次登录
+        // 的回调落到这台服务器上（上游 1.8.0 的 closeAllConnections）。
         try { _listener.Stop(); } catch { }
+        try { _listener.Close(); } catch { }
         await Task.CompletedTask.ConfigureAwait(false);
     }
 

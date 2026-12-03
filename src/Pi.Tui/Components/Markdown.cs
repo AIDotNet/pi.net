@@ -329,6 +329,10 @@ public sealed class Markdown : IComponent
         return result.Count > 0 ? _cachedLines : [""];
     }
 
+    /// <summary>用外层上下文（如引用块）的样式渲染纯文本块；无上下文时用默认文本样式。</summary>
+    private string ApplyBlockTextStyle(string text, InlineStyleContext? styleContext)
+        => styleContext is not null ? styleContext.ApplyText(text) : ApplyDefaultStyle(text);
+
     /// <summary>
     /// Apply default text style to a string.
     /// This is the base styling applied to all text content.
@@ -493,7 +497,7 @@ public sealed class Markdown : IComponent
 
                 foreach (var line in rendered.Split('\n'))
                 {
-                    lines.Add(ApplyDefaultStyle(line));
+                    lines.Add(ApplyBlockTextStyle(line, styleContext));
                 }
 
                 if (nextTokenType is not null && nextTokenType != "space")
@@ -627,7 +631,7 @@ public sealed class Markdown : IComponent
 
             case "html":
                 // Render HTML as plain text (escaped for terminal), without its comments（#11710）
-                lines.Add(ApplyDefaultStyle(JsString.Trim(StripHtmlComments(token.Raw))));
+                lines.Add(ApplyBlockTextStyle(JsString.Trim(StripHtmlComments(token.Raw)), styleContext));
                 break;
 
             case "space":
@@ -837,7 +841,7 @@ public sealed class Markdown : IComponent
                     : "- ";
             var taskMarker = item.Task == true ? $"[{(item.Checked == true ? "x" : " ")}] " : "";
             var marker = bullet + taskMarker;
-            var firstPrefix = indent + _theme.ListBullet(marker);
+            var firstPrefix = indent + _theme.ListBullet(marker) + (styleContext?.StylePrefix ?? "");
             var continuationPrefix = indent + new string(' ', UnicodeWidth.VisibleWidth(marker));
             var itemWidth = Math.Max(1, width - UnicodeWidth.VisibleWidth(firstPrefix));
             var renderedAnyLine = false;

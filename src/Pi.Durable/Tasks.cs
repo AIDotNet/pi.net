@@ -10,5 +10,9 @@ public static class DurableTasks
     /// 对应 TS <c>defineTask&lt;I, S, R, H&gt;</c>。
     /// </summary>
     public static DurableTask<TInput, TState, TResult> DefineTask<TInput, TState, TResult>(
-        TaskDefinition<TInput, TState, TResult> definition) => new() { Definition = definition };
+        TaskDefinition<TInput, TState, TResult> definition)
+    {
+        DurableIds.CheckIdentity(DurableIds.Identity.TaskKind, definition.Name);
+        return new() { Definition = definition };
+    }
 }

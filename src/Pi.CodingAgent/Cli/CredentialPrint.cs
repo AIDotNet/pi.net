@@ -95,7 +95,10 @@ public static class CredentialPrint
             var models = modelRuntime.GetModels();
             foreach (var provider in modelRuntime.GetProviders())
             {
-                if (!credentialTypes.ContainsKey(provider.Id))
+                // 环境变量或 models.json 的 apiKey 也算已配置：--model 不带 --provider 的凭据打印
+                // 不能只认 auth.json 里存的凭据（上游 #12667）。
+                if (!credentialTypes.ContainsKey(provider.Id)
+                    && !modelRuntime.HasConfiguredAuth(provider.Id))
                 {
                     continue;
                 }

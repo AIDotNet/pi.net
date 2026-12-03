@@ -253,10 +253,11 @@ public static partial class TerminalImage
             return new TerminalCapabilities(ImageProtocol.None, hasTrueColorHint, tmuxForwardsHyperlink());
         }
 
-        // screen does not forward OSC 8 hyperlinks, so keep them off there.
+        // screen 不转发 OSC 8 超链接，因此关闭。它也会丢 24 位色，除非开了自身的 truecolor 选项，
+        // 继承的 COLORTERM 无法判断；PI_TRUE_COLOR=1 或 terminal.trueColor 另行开启（上游 #10618）。
         if (term.StartsWith("screen", StringComparison.Ordinal))
         {
-            return new TerminalCapabilities(ImageProtocol.None, hasTrueColorHint, false);
+            return new TerminalCapabilities(ImageProtocol.None, term.EndsWith("-direct", StringComparison.Ordinal), false);
         }
 
         // Herdr forwards OSC 8 hyperlinks and supports the Kitty graphics protocol. Check it before

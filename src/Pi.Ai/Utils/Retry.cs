@@ -103,6 +103,10 @@ public static class Retry
         "model is at capacity",
         "rate.?limit",
         "too many requests",
+        // formatBedrockError 用该前缀表示 ThrottlingException（上游 #12574）。
+        "^throttling error:",
+        // formatBedrockError 用该前缀表示 ThrottlingException（上游 #12574）。
+        "^throttling error:",
         // HTTP 状态码必须独立出现：请求 id 或字节数里的数字（req_011CU503xyz、5242880 bytes）不算重试信号（上游 #11057）。
         "(?<![a-z0-9])(?:429|500|502|503|504|520|524)(?![a-z0-9])",
         // 同时覆盖 "The service is temporarily unavailable"（上游 #10965）。
@@ -120,6 +124,8 @@ public static class Retry
         "upstream_stream_read_error",
         "stream was interrupted",
         "http/?2 stream failed",
+        // 例如 "upstream_error: upstream SSE stream failed"（上游 #12605）。
+        "upstream.?sse.?stream.?failed",
 
         // 网络/代理/fetch 传输故障（含 Codex raw-fetch 的 upstream connect 等）。
         "network.?error",

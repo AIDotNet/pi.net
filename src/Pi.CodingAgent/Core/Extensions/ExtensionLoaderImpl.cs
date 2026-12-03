@@ -87,6 +87,8 @@ internal sealed class ExtensionRuntimeImpl : IExtensionRuntime
 
     public void AppendEntry(string customType, object? data) => Actions.AppendEntry(customType, data);
 
+    public void AppendUsage(UsageRecord record) => Actions.AppendUsage(record);
+
     public void SetSessionName(string name) => Actions.SetSessionName(name);
 
     public string? GetSessionName() => Actions.GetSessionName();
@@ -468,6 +470,12 @@ internal sealed class ExtensionApiImpl : IExtensionApi
     {
         AssertActive();
         runtime.AppendEntry(customType, data);
+    }
+
+    public void AppendUsage(UsageRecord record)
+    {
+        AssertActive();
+        runtime.AppendUsage(record);
     }
 
     public void SetSessionName(string name)

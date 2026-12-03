@@ -93,7 +93,10 @@ public sealed class OAuthCallbackServer<T> : IDisposable
     public void Dispose()
     {
         FinishError(new InvalidOperationException("OAuth callback server closed"));
+        // Stop 只停止接收，Close 还会断掉浏览器的预连接/keep-alive 连接；
+        // 否则同一端口的下一次登录可能在这台服务器上收到回调并报 State mismatch（上游 #12724）。
         try { _listener.Stop(); } catch { /* 已关闭 */ }
+        try { _listener.Close(); } catch { /* 已关闭 */ }
         GC.SuppressFinalize(this);
     }
 

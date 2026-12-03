@@ -175,13 +175,13 @@ public class SanitizeUnicodeTests
 }
 
 /// <summary>OpenRouter 图片生成测试。</summary>
-public class OpenRouterImagesTests
+public class OpenRouterChatImagesTests
 {
     private static ModelSpec ImageModel() => new()
     {
-        Id = "google/gemini-2.5-flash-image-preview", Name = "Gemini Image", Api = "openrouter-images",
+        Id = "google/gemini-2.5-flash-image-preview", Name = "Gemini Image", Api = "openrouter-chat-images",
         Provider = "openrouter", BaseUrl = "https://openrouter.ai/api/v1",
-        Input = ["text", "image"], Cost = new ModelCostRates(0.30, 2.50, CacheRead: 0.03, CacheWrite: 0.125),
+        Input = ["text", "image"], Output = ["image", "text"], Cost = new ModelCostRates(0.30, 2.50, CacheRead: 0.03, CacheWrite: 0.125),
     };
 
     private static HttpResponseMessage OkResponse(JsonObject body)
@@ -215,7 +215,7 @@ public class OpenRouterImagesTests
                 },
             },
         }));
-        var result = await OpenRouterImages.GenerateImages(
+        var result = await OpenRouterChatImages.GenerateImages(
             ImageModel(),
             new ImagesContext { Input = [new TextContent("draw a cat")] },
             new ImagesOptions { ApiKey = "key" },
@@ -249,7 +249,7 @@ public class OpenRouterImagesTests
     [Fact]
     public async Task MissingApiKeyReturnsErrorResult()
     {
-        var result = await OpenRouterImages.GenerateImages(
+        var result = await OpenRouterChatImages.GenerateImages(
             ImageModel(), new ImagesContext { Input = [new TextContent("hi")] }, new ImagesOptions());
         Assert.Equal(ImagesStopReason.Error, result.StopReason);
         Assert.Contains("No API key for provider: openrouter", result.ErrorMessage);
@@ -263,7 +263,7 @@ public class OpenRouterImagesTests
         {
             Content = new StringContent("upstream exploded"),
         });
-        var result = await OpenRouterImages.GenerateImages(
+        var result = await OpenRouterChatImages.GenerateImages(
             ImageModel(), new ImagesContext { Input = [new TextContent("hi")] },
             new ImagesOptions { ApiKey = "key", MaxRetries = 0 },
             new HttpClient(handler));
@@ -277,7 +277,7 @@ public class OpenRouterImagesTests
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        var result = await OpenRouterImages.GenerateImages(
+        var result = await OpenRouterChatImages.GenerateImages(
             ImageModel(), new ImagesContext { Input = [new TextContent("hi")] },
             new ImagesOptions { ApiKey = "key", Signal = cts.Token });
         Assert.Equal(ImagesStopReason.Aborted, result.StopReason);

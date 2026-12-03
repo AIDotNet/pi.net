@@ -20,8 +20,14 @@ public static class OpenCodeGo
         ApiByApi = new Dictionary<string, ProviderStreams>
         {
             ["anthropic-messages"] = OpenCodeHeaders.WithOpenCodeSessionHeader(LazyApis.AnthropicMessagesApi()),
+            ["google-generative-ai"] = OpenCodeHeaders.WithOpenCodeSessionHeader(LazyApis.GoogleGenerativeAiApi()),
             ["openai-completions"] = OpenCodeHeaders.WithOpenCodeSessionHeader(LazyApis.OpenAiCompletionsApi()),
             ["openai-responses"] = OpenCodeHeaders.WithOpenCodeSessionHeader(LazyApis.OpenAiResponsesApi()),
+        },
+        // OpenCode Go 在 /inference/go/systemone/v1/systemone 提供 System One（v1.8.0 决策模型）。
+        Classifiers = new Dictionary<string, ProviderClassifier>
+        {
+            ["typesafe-system-one"] = LazyApis.TypesafeSystemOneApi(),
         },
     });
 }
