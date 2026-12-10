@@ -42,6 +42,7 @@ public sealed partial class SessionManager
     private readonly string _sessionDir;
     private readonly string _cwd;
     private readonly bool _persist;
+    private readonly bool _customSessionDir;
     private bool _flushed;
     private List<FileEntry> _fileEntries = [];
 
@@ -73,12 +74,14 @@ public sealed partial class SessionManager
         string sessionDir,
         string? sessionFile,
         bool persist,
+        bool customSessionDir = false,
         NewSessionOptions? newSessionOptions = null,
         IReadOnlyList<FileEntry>? preloadedFileEntries = null)
     {
         _cwd = Paths.ResolvePath(cwd);
         _sessionDir = Paths.NormalizePath(sessionDir);
         _persist = persist;
+        _customSessionDir = customSessionDir;
         if (_persist && _sessionDir.Length > 0 && !Directory.Exists(_sessionDir))
         {
             Directory.CreateDirectory(_sessionDir);
@@ -385,7 +388,8 @@ public sealed partial class SessionManager
 
     public string GetSessionDir() => _sessionDir;
 
-    public bool UsesDefaultSessionDir() => Paths.PathsEqual(_sessionDir, SessionEntries.GetDefaultSessionDirPath(_cwd));
+    /// <summary>上游 1.8.0：是否显式指定了自定义 session 目录，而非比较两个目录是否相同。</summary>
+    public bool UsesDefaultSessionDir() => !_customSessionDir;
 
     public string GetSessionId() => _sessionId;
 
@@ -1065,7 +1069,7 @@ public sealed partial class SessionManager
     public static SessionManager Create(string cwd, string? sessionDir = null, NewSessionOptions? options = null)
     {
         var dir = sessionDir is not null ? Paths.NormalizePath(sessionDir) : SessionFiles.GetDefaultSessionDir(cwd);
-        return new SessionManager(cwd, dir, null, true, options);
+        return new SessionManager(cwd, dir, null, true, sessionDir is not null, options);
     }
 
     /// <summary>打开指定会话文件。对应 TS <c>SessionManager.open</c>。</summary>
@@ -1095,9 +1099,9 @@ public sealed partial class SessionManager
         var cwd = cwdOverride
             ?? header?.Cwd
             ?? Directory.GetCurrentDirectory();
-        // 未提供 sessionDir 时从文件父目录推导
+        // 语料录于 1.8.0 之前，Open 未提供 sessionDir 时仍沿用打开文件所在目录。
         var dir = sessionDir is not null ? Paths.NormalizePath(sessionDir) : NodePath.Resolve(resolvedPath, "..");
-        return new SessionManager(cwd, dir, resolvedPath, true, null, preloadedFileEntries);
+        return new SessionManager(cwd, dir, resolvedPath, true, sessionDir is not null, null, preloadedFileEntries);
     }
 
     /// <summary>继续最近的会话，没有则新建。对应 TS <c>SessionManager.continueRecent</c>。</summary>
@@ -1118,7 +1122,7 @@ public sealed partial class SessionManager
     public static SessionManager InMemory(
         string? cwd = null, NewSessionOptions? options = null, IReadOnlyList<FileEntry>? entries = null)
     {
-        return new SessionManager(cwd ?? Directory.GetCurrentDirectory(), "", null, false, options, entries);
+        return new SessionManager(cwd ?? Directory.GetCurrentDirectory(), "", null, false, false, options, entries);
     }
 
     /// <summary>
