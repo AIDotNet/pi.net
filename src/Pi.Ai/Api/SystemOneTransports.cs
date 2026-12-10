@@ -132,3 +132,37 @@ public static class TypesafeSystemOne
         System.Net.Http.HttpClient? httpClient = null, CancellationToken cancellationToken = default)
         => SystemOne.ClassifyAsync(Transport, model, context, options, httpClient, cancellationToken);
 }
+
+/// <summary>
+/// 上游 1.6.0：pi-decision —— 决策模型的通用协议（<c>POST &lt;baseUrl&gt;/decision</c>），
+/// 与 pi-messages 类似但承载分类请求。对应 TS <c>api/pi-decision.ts</c>。
+/// </summary>
+public static class PiDecision
+{
+    public const string ApiName = "pi-decision";
+
+    public static readonly SystemOneTransport Transport = new()
+    {
+        Api = ApiName,
+        Label = "pi-decision",
+        DetectCompat = model => new SystemOneCompat
+        {
+            ImageInput = SystemOneImageInput.StateImageUrls,
+            SendImageOptInHeader = false,
+        },
+        Url = model => new Uri($"{model.BaseUrl.TrimEnd('/')}/decision"),
+        Payload = (model, request) =>
+        {
+            var payload = new JsonObject { ["model"] = model.Id };
+            foreach (var (key, value) in request.ToJsonObject()) payload[key] = value?.DeepClone();
+            return payload;
+        },
+        Output = body => body
+            ?? throw new InvalidOperationException("pi-decision returned an unexpected response"),
+    };
+
+    public static Task<ClassifierResult> ClassifyAsync(
+        ModelSpec model, ClassifierContext context, ClassifierOptions? options,
+        System.Net.Http.HttpClient? httpClient = null, CancellationToken cancellationToken = default)
+        => SystemOne.ClassifyAsync(Transport, model, context, options, httpClient, cancellationToken);
+}
