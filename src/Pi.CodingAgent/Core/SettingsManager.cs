@@ -1109,7 +1109,37 @@ public sealed class SettingsManager
 
     public bool GetHideThinkingBlock() => AsBool(Raw("hideThinkingBlock"), false);
 
-    public bool GetShowCacheMissNotices() => AsBool(Raw("showCacheMissNotices"), false);
+    /// <summary>
+    /// 上游 1.6.1：一类提示一个开关；旧的 showCacheMissNotices 值迁移到全部四项。
+    /// </summary>
+    public sealed record NoticeSettings(
+        bool CacheMisses, bool CacheWarming, bool CompactionCosts, bool ReasoningDrops);
+
+    public NoticeSettings GetNotices()
+    {
+        var legacy = AsBool(Raw("showCacheMissNotices"), false);
+        var notices = Raw("notices") as JsonObject;
+        bool Get(string key)
+            => notices?[key] is JsonValue { } value
+                && value.TryGetValue<bool>(out var parsed)
+                ? parsed
+                : legacy;
+        return new NoticeSettings(Get("cacheMisses"), Get("cacheWarming"), Get("compactionCosts"), Get("reasoningDrops"));
+    }
+
+    public void SetNotice(string key, bool value)
+    {
+        if (_globalSettings["notices"] is not JsonObject notices)
+        {
+            notices = new JsonObject();
+            _globalSettings["notices"] = notices;
+        }
+        notices[key] = value;
+        MarkModified("notices");
+        Save();
+    }
+
+    public bool GetShowCacheMissNotices() => GetNotices().CacheMisses;
 
     public string GetExternalEditorCommand()
     {
@@ -1130,12 +1160,7 @@ public sealed class SettingsManager
         Save();
     }
 
-    public void SetShowCacheMissNotices(bool show)
-    {
-        _globalSettings["showCacheMissNotices"] = show;
-        MarkModified("showCacheMissNotices");
-        Save();
-    }
+    public void SetShowCacheMissNotices(bool show) => SetNotice("cacheMisses", show);
 
     public string? GetShellPath()
     {

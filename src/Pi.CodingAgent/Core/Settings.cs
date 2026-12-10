@@ -57,6 +57,9 @@ public sealed record Settings
 
     public bool? ShowCacheMissNotices { get; init; }
 
+    /// <summary>上游 1.6.1：一类 transcript 提示一个开关（cacheMisses/cacheWarming/compactionCosts/reasoningDrops）。</summary>
+    public JsonObject? Notices { get; init; }
+
     public string? ExternalEditor { get; init; }
 
     public string? ShellPath { get; init; }
