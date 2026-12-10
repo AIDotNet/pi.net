@@ -178,6 +178,9 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
             if (process.HasExited)
             {
                 try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
+                // 上游 1.9.0：服务器自己退出时，包装脚本/助手进程仍可能持有管道活着；
+                // 整棵进程树都要终止，否则它们会藏在已退出的 stdio 服务器后面。
+                KillTree(process);
                 return;
             }
 
