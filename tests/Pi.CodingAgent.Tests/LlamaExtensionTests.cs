@@ -53,7 +53,10 @@ public class LlamaExtensionTests
     [InlineData("sleeping", null, false, true)]
     [InlineData("unloaded", "preset", true, true)]
     [InlineData("unloaded", "preset", false, false)]
-    [InlineData("unloaded", "local", true, false)]
+    [InlineData("unloaded", "models_dir", true, true)]
+    [InlineData("unloaded", "cache", true, true)]
+    [InlineData("unloaded", "local", true, true)]
+    [InlineData("unloaded", "local", false, false)]
     [InlineData("downloading", "preset", true, false)]
     public void ModelIsSelectable_MatchesTypeScript(string status, string? source, bool routerAutoload, bool expected)
         => Assert.Equal(expected, LlamaProvider.ModelIsSelectable(Model("m", status, source: source), routerAutoload));
@@ -115,6 +118,9 @@ public class LlamaExtensionTests
             Model("m", "loaded", nCtxTrain: 32768), cachedContextWindow: 16384));
         // training window is the last resort before the default
         Assert.Equal(32768L, LlamaProvider.ContextWindowOf(Model("m", "loaded", nCtxTrain: 32768), cachedContextWindow: null));
+        // an unloaded model has no meta; the router reports its trained context as context_length
+        Assert.Equal(131072L, LlamaProvider.ContextWindowOf(
+            Model("m", "unloaded", contextLength: 131072), cachedContextWindow: null));
         // default
         Assert.Equal(128000L, LlamaProvider.ContextWindowOf(Model("m", "loaded"), cachedContextWindow: null));
         // a zero runtime window falls through
@@ -126,7 +132,7 @@ public class LlamaExtensionTests
     [Fact]
     public void ToPiModel_ShapesAnOpenAiCompletionsModel()
     {
-        var model = LlamaProvider.ToPiModel(Model("qwen3", "loaded", input: ["text"]), "http://127.0.0.1:8080");
+        var model = LlamaProvider.ToPiModel(Entry("qwen3", "loaded", input: ["text"]), "http://127.0.0.1:8080");
 
         Assert.Equal("qwen3", model.Id);
         Assert.Equal("qwen3", model.Name);
@@ -156,7 +162,7 @@ public class LlamaExtensionTests
     public void ToPiModel_AddsThinkingSupportWhenTheTemplateEnablesIt()
     {
         var model = LlamaProvider.ToPiModel(
-            Model("qwen3", "loaded"), "http://127.0.0.1:8080",
+            Entry("qwen3", "loaded"), "http://127.0.0.1:8080",
             new LlamaServerProps { ChatTemplate = "{% if enable_thinking %}…{% endif %}" });
 
         Assert.True(model.Reasoning);
@@ -175,12 +181,12 @@ public class LlamaExtensionTests
     public void ToPiModel_KeepsImageInputWhenTheArchitectureAdvertisesIt()
         => Assert.Equal(
             new[] { ModelInput.Text, ModelInput.Image },
-            LlamaProvider.ToPiModel(Model("vl", "loaded", input: ["text", "image"]), "http://127.0.0.1:8080").Input);
+            LlamaProvider.ToPiModel(Entry("vl", "loaded", input: ["text", "image"]), "http://127.0.0.1:8080").Input);
 
     [Fact]
     public void ToPiClassifierModel_PicksTheApiByModality()
     {
-        var chat = LlamaProvider.ToPiClassifierModel(Model("qwen3", "loaded"), "http://127.0.0.1:8080");
+        var chat = LlamaProvider.ToPiClassifierModel(Entry("qwen3", "loaded"), "http://127.0.0.1:8080");
         Assert.Equal(ModelType.Classifier, chat.Type);
         Assert.Equal("llama-cpp-classify", chat.Api);
         Assert.Equal("http://127.0.0.1:8080", chat.BaseUrl);
@@ -188,7 +194,7 @@ public class LlamaExtensionTests
         Assert.Equal(128000L, chat.ContextWindow);
 
         var decision = LlamaProvider.ToPiClassifierModel(
-            Model("judge", "loaded", output: ["decisions"]), "http://127.0.0.1:8080");
+            Entry("judge", "loaded", output: ["decisions"]), "http://127.0.0.1:8080");
         Assert.Equal("typesafe-system-one", decision.Api);
         Assert.Equal("http://127.0.0.1:8080/v1", decision.BaseUrl);
     }
@@ -262,12 +268,15 @@ public class LlamaExtensionTests
     [Fact]
     public void ModelDescription_MatchesTypeScript()
     {
-        Assert.Equal("loaded · 4k context", LlamaUi.ModelDescription(Model("m", "loaded", nCtx: 4096)));
-        Assert.Equal("loaded · 4k context", LlamaUi.ModelDescription(Model("m", "sleeping", nCtx: 4096)));
-        Assert.Equal("loading", LlamaUi.ModelDescription(Model("m", "loading")));
-        Assert.Equal("", LlamaUi.ModelDescription(Model("m", "unloaded")));
+        Assert.Equal("loaded · 4k context", LlamaUi.ModelDescription(Entry("m", "loaded", nCtx: 4096)));
+        Assert.Equal("loaded · 4k context", LlamaUi.ModelDescription(Entry("m", "sleeping", nCtx: 4096)));
+        Assert.Equal("loading", LlamaUi.ModelDescription(Entry("m", "loading")));
+        Assert.Equal("", LlamaUi.ModelDescription(Entry("m", "unloaded")));
         // an unloaded model never shows its context window
-        Assert.Equal("", LlamaUi.ModelDescription(Model("m", "unloaded", nCtx: 4096)));
+        Assert.Equal("", LlamaUi.ModelDescription(Entry("m", "unloaded", nCtx: 4096)));
+        // 1.9.0: the kind label leads the description
+        Assert.Equal("preset", LlamaUi.ModelDescription(Entry("m", "unloaded", source: "preset")));
+        Assert.Equal("preset · loaded", LlamaUi.ModelDescription(Entry("m", "loaded", source: "preset")));
     }
 
     [Theory]
@@ -387,7 +396,139 @@ public class LlamaExtensionTests
         Assert.Equal("Model failed to load", thrown.Message);
     }
 
+    // ------------------------------------------------------------------ model-kind (v1.8.0/1.9.0)
+
+    [Fact]
+    public void Classify_AssignsKindsAndLabels()
+    {
+        // A preset that names --hf-repo claims the matching cache entry and its draft.
+        var catalog = new[]
+        {
+            Model("preset-a", "unloaded", source: "preset", args: ["--hf-repo", "owner/repo", "--hf-repo-draft", "owner/draft"]),
+            Model("owner/repo:Q4_K_M", "unloaded", source: "cache"),
+            Model("owner/draft:Q8_0", "unloaded", source: "cache"),
+            Model("owner/other:Q4", "unloaded", source: "cache"),
+            Model("local.gguf", "loaded", source: "models_dir"),
+            Model("single", "loaded"),
+        };
+
+        var entries = LlamaModelKinds.Classify(catalog);
+        Assert.Equal(
+            new[]
+            {
+                LlamaModelKindType.Preset, LlamaModelKindType.PresetRepo, LlamaModelKindType.PresetDraft,
+                LlamaModelKindType.Cache, LlamaModelKindType.ModelsDir, LlamaModelKindType.Unknown,
+            },
+            entries.Select(entry => entry.Kind.Type));
+
+        Assert.Equal("preset", LlamaModelKinds.Label(entries[0].Kind));
+        Assert.Equal("hf cache · same repo as preset-a", LlamaModelKinds.Label(entries[1].Kind));
+        Assert.Equal("hf cache · draft for preset-a", LlamaModelKinds.Label(entries[2].Kind));
+        Assert.Equal("hf cache", LlamaModelKinds.Label(entries[3].Kind));
+        Assert.Equal("models-dir", LlamaModelKinds.Label(entries[4].Kind));
+        Assert.Null(LlamaModelKinds.Label(entries[5].Kind));
+
+        Assert.Equal([0, 2, 3, 1, 0, 0], entries.Select(entry => LlamaModelKinds.Rank(entry.Kind)));
+    }
+
+    [Fact]
+    public void Classify_TaggedPresetMatchesOnlyTheExactRepoTag()
+    {
+        var catalog = new[]
+        {
+            Model("preset", "unloaded", source: "preset", args: ["--hf-repo", "owner/repo:Q4_K_M"]),
+            Model("owner/repo:Q4_K_M", "unloaded", source: "cache"),
+            Model("owner/repo:Q8_0", "unloaded", source: "cache"),
+        };
+
+        var entries = LlamaModelKinds.Classify(catalog);
+        Assert.Equal(LlamaModelKindType.PresetRepo, entries[1].Kind.Type);
+        Assert.Equal(LlamaModelKindType.Cache, entries[2].Kind.Type);
+    }
+
+    [Fact]
+    public void Compare_LoadedFirstThenRankThenId()
+    {
+        var entries = LlamaModelKinds.Classify(new[]
+        {
+            Model("z-cache", "unloaded", source: "cache"),
+            Model("b-preset", "unloaded", source: "preset"),
+            Model("a-loaded", "loaded", source: "cache"),
+            Model("d-sleeping", "sleeping", source: "preset"),
+            Model("c-preset", "unloaded", source: "preset"),
+        });
+
+        var sorted = entries
+            .OrderBy(entry => entry, Comparer<LlamaCatalogEntry>.Create(LlamaModelKinds.Compare))
+            .Select(entry => entry.Model.Id)
+            .ToList();
+        // loaded/sleeping first, then by rank, then by id:
+        // d-sleeping (loaded, rank 0) < a-loaded (loaded, rank 1) < presets < cache
+        Assert.Equal(["d-sleeping", "a-loaded", "b-preset", "c-preset", "z-cache"], sorted);
+    }
+
+    [Fact]
+    public void ToPiModel_AndClassifierCarryRankAndLabel()
+    {
+        var entry = Entry("owner/repo:Q4", "unloaded", source: "cache");
+        Assert.Equal(1, LlamaProvider.ToPiModel(entry, "http://127.0.0.1:8080").Rank);
+        Assert.Equal("hf cache", LlamaProvider.ToPiModel(entry, "http://127.0.0.1:8080").Label);
+        Assert.Equal(1, LlamaProvider.ToPiClassifierModel(entry, "http://127.0.0.1:8080").Rank);
+        Assert.Equal("hf cache", LlamaProvider.ToPiClassifierModel(entry, "http://127.0.0.1:8080").Label);
+    }
+
+    [Fact]
+    public void ConfiguredServerUrl_FallsBackToEnvWhenNoCredential()
+    {
+        Assert.Null(LlamaProvider.ConfiguredServerUrl(null, null));
+        Assert.Null(LlamaProvider.ConfiguredServerUrl(null, "  "));
+        Assert.Equal(
+            "http://127.0.0.1:8080",
+            LlamaProvider.ConfiguredServerUrl(null, " http://127.0.0.1:8080/v1/ "));
+    }
+
+    [Fact]
+    public void SetCatalog_OrdersByRankAndPopulatesLabels()
+    {
+        var provider = new LlamaProvider();
+        provider.SetCatalog(
+            [
+                Model("z-cache", "unloaded", source: "cache"),
+                Model("a-preset", "unloaded", source: "preset"),
+            ],
+            "http://127.0.0.1:8080",
+            routerAutoload: true);
+
+        Assert.Equal(["a-preset", "z-cache"], provider.GetModels().Select(model => model.Id));
+        Assert.Equal(["preset", "hf cache"], provider.GetModels().Select(model => model.Label));
+        Assert.Equal([0, 1], provider.GetModels().Select(model => model.Rank));
+    }
+
     // ------------------------------------------------------------------ fixtures
+
+    private static LlamaCatalogEntry Entry(
+        string id,
+        string status,
+        string? source = null,
+        string[]? output = null,
+        string[]? input = null,
+        string[]? args = null,
+        double? nCtx = null,
+        double? nCtxTrain = null,
+        double? contextLength = null,
+        bool failed = false)
+    {
+        var model = Model(id, status, source, output, input, args, nCtx, nCtxTrain, contextLength, failed);
+        // The kind is inferred the same way Classify does for an isolated model.
+        var kind = source switch
+        {
+            "preset" => LlamaModelKind.ForPreset,
+            "models_dir" => LlamaModelKind.ForModelsDir,
+            "cache" => LlamaModelKind.ForCache,
+            _ => LlamaModelKind.ForUnknown,
+        };
+        return new LlamaCatalogEntry(model, kind);
+    }
 
     private static LlamaModelInfo Model(
         string id,
@@ -398,6 +539,7 @@ public class LlamaExtensionTests
         string[]? args = null,
         double? nCtx = null,
         double? nCtxTrain = null,
+        double? contextLength = null,
         bool failed = false)
     {
         var statusObject = new JsonObject { ["value"] = status };
@@ -415,6 +557,11 @@ public class LlamaExtensionTests
         if (source is not null)
         {
             raw["source"] = source;
+        }
+
+        if (contextLength is not null)
+        {
+            raw["context_length"] = contextLength;
         }
 
         if (output is not null || input is not null)

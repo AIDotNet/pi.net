@@ -41,6 +41,14 @@ public sealed record LlamaModelInfo(JsonObject Raw)
 
     public string? Source => Raw["source"]?.GetValue<string>();
 
+    /// <summary>
+    /// The TS <c>model.context_length</c>: trained context from the GGUF metadata. The router
+    /// reports it without loading the model, so unloaded models get a real context window.
+    /// </summary>
+    public double? ContextLength => Raw["context_length"] is JsonValue value && value.TryGetValue<double>(out var parsed)
+        ? parsed
+        : null;
+
     /// <summary>The TS <c>model.status.args</c> (the launch arguments llama.cpp reports).</summary>
     public IReadOnlyList<string>? StatusArgs => StatusRaw?["args"] is JsonArray args
         ? args.Where(node => node is JsonValue value && value.TryGetValue<string>(out _))

@@ -132,10 +132,17 @@ public static class LlamaUi
     }
 
     /// <summary>The TS <c>modelDescription(model)</c>.</summary>
-    public static string ModelDescription(LlamaModelInfo model)
+    public static string ModelDescription(LlamaCatalogEntry entry)
     {
+        var model = entry.Model;
         var details = new List<string>();
-        var loaded = model.StatusValue is LlamaModelStatusValue.Loaded or LlamaModelStatusValue.Sleeping;
+        var label = LlamaModelKinds.Label(entry.Kind);
+        if (!string.IsNullOrEmpty(label))
+        {
+            details.Add(label!);
+        }
+
+        var loaded = LlamaModelKinds.IsLoaded(model);
         if (loaded)
         {
             details.Add("loaded");

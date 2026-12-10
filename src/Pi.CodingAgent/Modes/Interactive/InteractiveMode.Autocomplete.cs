@@ -155,6 +155,8 @@ public partial class InteractiveMode
             Id = model.Id,
             Provider = model.Provider,
             Name = model.Name,
+            Label = model.Label,
+            Rank = model.Rank,
         }).ToList();
         return InteractiveModeAutocomplete.CreateFuzzyItems(
             items,
@@ -164,8 +166,9 @@ public partial class InteractiveMode
             {
                 Value = $"{item.Provider}/{item.Id}",
                 Label = item.Id,
-                Description = item.Provider,
-            });
+                Description = string.IsNullOrEmpty(item.Label) ? item.Provider : $"{item.Provider} · {item.Label}",
+            },
+            item => ModelSearch.GetModelSearchPenalty(item.Rank));
     }
 
     /// <summary>TS <c>thinkingCommand.getArgumentCompletions</c> (L754-765).</summary>

@@ -1430,14 +1430,15 @@ public partial class InteractiveMode
         ShowSelector(done =>
         {
             var selector = new SessionSelectorComponent(
+                // v1.8.0 #12702: 列出会话用自定义目录（null 表示 cwd 默认目录，走全库扫描），
+                // 不再把默认目录当自定义目录传给 list/listAll（否则 /resume All 只列该目录）。
                 (onProgress, signal) => SessionManager.ListAsync(
                     SessionManager.GetCwd(),
-                    SessionManager.GetSessionDir(),
+                    SessionManager.GetCustomSessionDir(),
                     onProgress,
                     signal),
-                (onProgress, signal) => SessionManager.GetSessionDir() is { } sessionDir
-                    ? SessionManager.ListAllAsync(sessionDir, onProgress, signal)
-                    : SessionManager.ListAllAsync(onProgress: onProgress, signal: signal),
+                (onProgress, signal) => SessionManager.ListAllAsync(
+                    SessionManager.GetCustomSessionDir(), onProgress, signal),
                 sessionPath =>
                 {
                     done();
@@ -1545,7 +1546,7 @@ public partial class InteractiveMode
     /// <returns>是否被取消（true 表示 cancelled）。</returns>
     private async Task<bool> SwitchToForkedSessionAsync(string sourcePath, string cwd, SwitchSessionOptions? options = null)
     {
-        var fork = SessionManager.ForkFrom(sourcePath, cwd, SessionManagerForTests.GetSessionDir());
+        var fork = SessionManager.ForkFrom(sourcePath, cwd, SessionManagerForTests.GetCustomSessionDir());
         var forkPath = fork.GetSessionFile()!;
         var result = await _runtimeHost.SwitchSessionAsync(forkPath, new SwitchSessionRuntimeOptions
         {

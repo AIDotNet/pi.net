@@ -19,6 +19,12 @@ public sealed record ModelSearchItem
 
     /// <summary>TS <c>name?: string</c>. Falsy (null or empty) contributes nothing to the haystack.</summary>
     public string? Name { get; init; }
+
+    /// <summary>TS <c>label?: string</c> (v1.9.0). Also contributes to the haystack when truthy.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>The model's rank, read by <see cref="ModelSearch.GetModelSearchPenalty"/> at the call sites.</summary>
+    public int? Rank { get; init; }
 }
 
 /// <summary>Port of <c>getModelSearchText</c> / <c>getModelSelectorSearchText</c>.</summary>
@@ -29,14 +35,21 @@ public static partial class ModelSearch
     /// <c>"openai/gpt-5"</c>-style proxy IDs.
     /// </summary>
     public static string GetModelSearchText(ModelSearchItem item) =>
-        $"{item.Id} {item.Provider} {item.Provider}/{item.Id} {item.Provider} {item.Id}{NameSuffix(item)}";
+        $"{item.Id} {item.Provider} {item.Provider}/{item.Id} {item.Provider} {item.Id}{SearchSuffix(item)}";
 
     /// <summary>
     /// The <c>/model</c> haystack: the provider leads, so an exact provider-prefixed query
     /// (<c>"openai gpt-5"</c>) ranks before the proxy-provider ID <c>openrouter/openai/gpt-5</c>.
     /// </summary>
     public static string GetModelSelectorSearchText(ModelSearchItem item) =>
-        $"{item.Provider} {item.Provider}/{item.Id} {item.Provider} {item.Id}{NameSuffix(item)}";
+        $"{item.Provider} {item.Provider}/{item.Id} {item.Provider} {item.Id}{SearchSuffix(item)}";
+
+    /// <summary>
+    /// Half a word-boundary match per rank step: a lower rank wins among near-equal matches, while a
+    /// better match still wins. Port of the TS <c>RANK_SEARCH_PENALTY = 5</c> /
+    /// <c>getModelSearchPenalty</c>.
+    /// </summary>
+    public static double GetModelSearchPenalty(int? rank) => (rank ?? 0) * 5.0;
 
     /// <summary>
     /// The model name when it has words the ID does not, e.g. a renamed override like
@@ -68,7 +81,8 @@ public static partial class ModelSearch
         [.. SplitSeparatorRegex().Split(Pi.Tui.JsString.ToLowerCase(value))
             .Where(part => part.Length > 0)];
 
-    /// <summary>TS <c>item.name ? ` ${item.name}` : ""</c> — a truthy check, so an empty name adds nothing.</summary>
-    private static string NameSuffix(ModelSearchItem item) =>
-        string.IsNullOrEmpty(item.Name) ? "" : $" {item.Name}";
+    /// <summary>TS <c>searchSuffix</c>: a truthy name and label, each prefixed by a space.</summary>
+    private static string SearchSuffix(ModelSearchItem item) =>
+        (string.IsNullOrEmpty(item.Name) ? "" : $" {item.Name}")
+        + (string.IsNullOrEmpty(item.Label) ? "" : $" {item.Label}");
 }

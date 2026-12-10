@@ -49,8 +49,11 @@ public static class InteractiveModeLifecycle
             args.Add(InteractiveModeSupport.QuoteIfNeeded(sessionDir));
         }
 
+        // Upstream 1.8.0 #11562: an ID only finds files in the session directory; a session opened
+        // from elsewhere (`pi --session <path>`) is resumed by its path.
+        var inSessionDir = Paths.PathsEqual(NodePath.Dirname(sessionFile), sessionDir);
         args.Add("--session");
-        args.Add(sessionId);
+        args.Add(inSessionDir ? sessionId : sessionFile!);
         return string.Join(" ", args);
     }
 

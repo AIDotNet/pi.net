@@ -238,12 +238,7 @@
 				},
 				{
 					"op": "listFiles",
-					"out": [
-						{
-							"lines": null,
-							"name": "--<TMP>-proj--"
-						}
-					]
+					"out": []
 				},
 				{
 					"op": "appendThinkingLevelChange",
@@ -255,12 +250,7 @@
 				},
 				{
 					"op": "listFiles",
-					"out": [
-						{
-							"lines": null,
-							"name": "--<TMP>-proj--"
-						}
-					]
+					"out": []
 				},
 				{
 					"op": "appendMessage",
@@ -2627,7 +2617,7 @@
 				},
 				{
 					"op": "getSessionDir",
-					"out": "<TMP>/load"
+					"out": "<TMP>/agent/sessions/--C--proj--"
 				},
 				{
 					"op": "getHeader",

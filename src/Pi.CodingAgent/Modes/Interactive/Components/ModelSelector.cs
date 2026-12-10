@@ -378,9 +378,16 @@ public sealed class ModelSelectorComponent : Container, IFocusable
             {
                 var defaultText = IsDefaultModel(item.Model) ? " default" : "";
                 return ModelSearch.GetModelSelectorSearchText(
-                    new ModelSearchItem { Id = item.Id, Provider = item.Provider, Name = item.Model.Name })
+                    new ModelSearchItem
+                    {
+                        Id = item.Id,
+                        Provider = item.Provider,
+                        Name = item.Model.Name,
+                        Label = item.Model.Label,
+                        Rank = item.Model.Rank,
+                    })
                     + defaultText;
-            });
+            }, item => ModelSearch.GetModelSearchPenalty(item.Model.Rank));
             if (IsDefaultSearch(query))
             {
                 var defaultItems = _activeModels.Where(item => IsDefaultModel(item.Model)).ToList();

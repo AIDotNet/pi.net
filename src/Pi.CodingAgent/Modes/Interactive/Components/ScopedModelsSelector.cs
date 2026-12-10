@@ -369,8 +369,11 @@ public sealed class ScopedModelsSelectorComponent : Container, IFocusable
                         Id = model.Id,
                         Provider = model.Provider,
                         Name = model.Name,
+                        Label = model.Label,
+                        Rank = model.Rank,
                     })
-                    : item.FullId)
+                    : item.FullId,
+                item => item.Model is { } model ? ModelSearch.GetModelSearchPenalty(model.Rank) : 0)
             : items;
         _selectedIndex = Math.Min(_selectedIndex, Math.Max(0, _filteredItems.Count - 1));
         UpdateList();

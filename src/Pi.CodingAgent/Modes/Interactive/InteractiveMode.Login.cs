@@ -33,6 +33,9 @@ namespace Pi.CodingAgent.Modes.Interactive;
 
 public partial class InteractiveMode
 {
+    /// <summary>Test seam: the fire-and-forget post-login catalog refresh, so tests can await it.</summary>
+    private Task? _deferredRefreshForTests;
+
     /// <summary>TS <c>getLogoutProviderOptions</c> (L5802-5815): the stored credentials, read under a 15s timeout.</summary>
     private async Task<IReadOnlyList<AuthSelectorProvider>> GetLogoutProviderOptionsAsync()
     {
@@ -369,11 +372,15 @@ public partial class InteractiveMode
         var defaultModelId = ModelResolver.GetDefaultModelId(providerId);
 
         // Dynamic catalogs may be empty until the first authenticated network refresh.
+        // Upstream 1.8.0: llama.cpp always defers selection/guidance until the catalog refresh
+        // finishes (its dynamic catalog is empty until the first authenticated refresh), so the
+        // "no models" guidance is not shown before the models arrive.
         var deferSelection =
             InteractiveModeRender.IsUnknownModel(previousModel) &&
-            ModelResolver.HasDefaultModelProvider(providerId) &&
-            !session.ModelRuntime.GetAvailableSnapshot()
-                .Any(model => model.Provider == providerId && model.Id == defaultModelId);
+            (providerId == "llama.cpp" ||
+                (ModelResolver.HasDefaultModelProvider(providerId) &&
+                    !session.ModelRuntime.GetAvailableSnapshot()
+                        .Any(model => model.Provider == providerId && model.Id == defaultModelId)));
 
         async Task FinishAuthenticationAsync()
         {
@@ -458,7 +465,7 @@ public partial class InteractiveMode
         // TS aborts the refresh after 15s and clears the timeout in `finally`; the CTS disposal on
         // completion is the port's equivalent (a fired cancel has no observers left).
         using var refreshTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        _ = RefreshCatalogAfterLoginAsync(
+        _deferredRefreshForTests = RefreshCatalogAfterLoginAsync(
             session, providerId, actionLabel, deferSelection, previousModel, FinishAuthenticationAsync,
             refreshTimeout.Token);
     }
@@ -871,10 +878,18 @@ public partial class InteractiveMode
     /// <summary>Test seam: the <c>/logout</c> entry with the selector task handed back.</summary>
     internal Task HandleLogoutCommandForTestsAsync() => ShowOAuthSelectorAsync(AuthSelectorMode.Logout);
 
-    /// <summary>Test seam: the post-login completion flow (TS <c>completeProviderAuthentication</c>).</summary>
-    internal Task CompleteProviderAuthenticationForTestsAsync(
+    /// <summary>Test seam: the post-login completion flow (TS <c>completeProviderAuthentication</c>), including its deferred refresh.</summary>
+    internal async Task CompleteProviderAuthenticationForTestsAsync(
         string providerId, string providerName, CredentialKind authType, ModelSpec? previousModel)
-        => CompleteProviderAuthenticationAsync(providerId, providerName, authType, previousModel);
+    {
+        await CompleteProviderAuthenticationAsync(providerId, providerName, authType, previousModel)
+            .ConfigureAwait(true);
+        if (_deferredRefreshForTests is { } refresh)
+        {
+            _deferredRefreshForTests = null;
+            await refresh.ConfigureAwait(true);
+        }
+    }
 
     /// <summary>Test seam: the Radius MCP offer (TS <c>offerRadiusMcpServer</c>).</summary>
     internal void OfferRadiusMcpServerForTests(string providerId, string providerName)

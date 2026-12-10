@@ -492,7 +492,8 @@ public sealed class SessionManagerCorpusTests
                 {
                     var dir = Abs((string)a["dir"]!);
                     var array = new JsonArray();
-                    foreach (var name in Directory.GetFileSystemEntries(dir)
+                    // v1.8.0 起打开/新建会话不立即建目录，首次写入才建；生成器把不存在的目录读成空列表。
+                    foreach (var name in (Directory.Exists(dir) ? Directory.GetFileSystemEntries(dir) : [])
                                  .Select(Path.GetFileName)
                                  .OrderBy(name => name, StringComparer.Ordinal))
                     {

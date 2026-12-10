@@ -47,4 +47,49 @@ public class ModelSearchRankingTests
 
         Assert.Equal("accounts/fireworks/routers/firerouter", Rank(models, "firerouter")[0]);
     }
+
+    [Fact]
+    public void LabelContributesToTheSearchHaystack()
+    {
+        // v1.9.0: a model's label is searchable, e.g. "hf cache" on a llama.cpp cache copy.
+        ModelSearchItem[] models =
+        [
+            new() { Id = "owner/repo:Q4", Provider = "llama.cpp", Label = "hf cache" },
+            new() { Id = "unrelated", Provider = "llama.cpp" },
+        ];
+
+        Assert.Equal("owner/repo:Q4", Rank(models, "hf")[0]);
+        Assert.Contains("hf cache", ModelSearch.GetModelSelectorSearchText(models[0]));
+    }
+
+    [Fact]
+    public void RankPenaltyBreaksNearTies()
+    {
+        // Half a word-boundary match per rank step: among near-equal matches the lower rank wins.
+        ModelSearchItem[] models =
+        [
+            new() { Id = "model-a-3b", Provider = "llama.cpp", Rank = 1 },
+            new() { Id = "model-b-3b", Provider = "llama.cpp", Rank = 0 },
+        ];
+
+        var ranked = Fuzzy.Filter(models, "3b", ModelSearch.GetModelSelectorSearchText,
+            item => ModelSearch.GetModelSearchPenalty(item.Rank)).Select(model => model.Id).ToList();
+        Assert.Equal("model-b-3b", ranked[0]);
+        Assert.Equal(0d, ModelSearch.GetModelSearchPenalty(null));
+        Assert.Equal(10d, ModelSearch.GetModelSearchPenalty(2));
+    }
+
+    [Fact]
+    public void RankPenaltyDoesNotHideABetterMatch()
+    {
+        ModelSearchItem[] models =
+        [
+            new() { Id = "gemma-3-12b", Provider = "llama.cpp", Rank = 0 },
+            new() { Id = "llama-3.2-3B", Provider = "llama.cpp", Rank = 1 },
+        ];
+
+        var ranked = Fuzzy.Filter(models, "3b", ModelSearch.GetModelSelectorSearchText,
+            item => ModelSearch.GetModelSearchPenalty(item.Rank)).Select(model => model.Id).ToList();
+        Assert.Equal("llama-3.2-3B", ranked[0]);
+    }
 }

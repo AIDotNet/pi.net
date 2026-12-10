@@ -197,10 +197,10 @@ public static class InteractiveModeSupport
         apiKey is not null && apiKey.StartsWith("sk-ant-oat", StringComparison.Ordinal);
 
     /// <summary>TS <c>llamaCppPostLoginGuidance(actionLabel, loadedModelCount)</c>.</summary>
-    public static string LlamaCppPostLoginGuidance(string actionLabel, int loadedModelCount) =>
-        loadedModelCount == 0
-            ? $"{actionLabel}. No llama.cpp models are loaded. Use /llama to load a model, then /model to select it."
-            : $"{actionLabel}. Use /model to select a loaded llama.cpp model, or /llama to manage models.";
+    public static string LlamaCppPostLoginGuidance(string actionLabel, int availableModelCount) =>
+        availableModelCount == 0
+            ? $"{actionLabel}. No llama.cpp models are available. Use /llama to download or load a model, then /model to select it."
+            : $"{actionLabel}. Use /model to select a llama.cpp model.";
 
     /// <summary>
     /// TS <c>isDeadTerminalError(error)</c>: the tty is gone, so writing to it is pointless.

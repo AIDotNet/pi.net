@@ -209,7 +209,7 @@ public sealed class AgentSessionRuntime
         }
 
         var previousSessionFile = Session.SessionFile;
-        var sessionDir = Session.SessionManager.GetSessionDir();
+        var sessionDir = Session.SessionManager.GetCustomSessionDir();
         var sessionManager = Session.SessionManager.IsPersisted()
             ? SessionManager.Create(Cwd, sessionDir)
             : SessionManager.InMemory(Cwd);
@@ -252,7 +252,7 @@ public sealed class AgentSessionRuntime
         if (Session.SessionManager.IsPersisted())
         {
             var currentSessionFile = RequirePersistedSessionFile(Session.SessionFile, persisted: true);
-            var sessionDir = Session.SessionManager.GetSessionDir();
+            var sessionDir = Session.SessionManager.GetCustomSessionDir();
             if (target.TargetLeafId is null)
             {
                 var freshManager = SessionManager.Create(Cwd, sessionDir);
@@ -315,6 +315,7 @@ public sealed class AgentSessionRuntime
     public async Task<SessionReplacementResult> ImportFromJsonlAsync(string inputPath, string? cwdOverride = null)
     {
         var resolvedPath = RequireImportSource(inputPath);
+        // TS import 用 getSessionDir()（非空）：导入文件始终落到当前会话的写入目录。
         var sessionDir = Session.SessionManager.GetSessionDir();
         var destination = ResolveImportDestination(sessionDir, resolvedPath);
         if ((await EmitBeforeSwitchAsync(SessionEventReason.Resume, destination.DestinationPath)).Cancelled)

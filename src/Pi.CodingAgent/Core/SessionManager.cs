@@ -42,7 +42,7 @@ public sealed partial class SessionManager
     private readonly string _sessionDir;
     private readonly string _cwd;
     private readonly bool _persist;
-    private readonly bool _customSessionDir;
+    private readonly string? _customSessionDir;
     private bool _flushed;
     private List<FileEntry> _fileEntries = [];
 
@@ -69,23 +69,28 @@ public sealed partial class SessionManager
     [GeneratedRegex(@"[\r\n]+")]
     private static partial Regex SessionNameNewlinePattern();
 
+    /// <summary>
+    /// TS <c>SessionManager</c> constructor (v1.8.0 #12702). <paramref name="customSessionDir"/> is
+    /// the explicitly configured session directory, or <see langword="null"/> for the cwd's default.
+    /// A custom dir equal to the cwd's default counts as default storage. The directory is created
+    /// on the first session-file write, not on open.
+    /// </summary>
     private SessionManager(
         string cwd,
-        string sessionDir,
+        string? customSessionDir,
         string? sessionFile,
         bool persist,
-        bool customSessionDir = false,
         NewSessionOptions? newSessionOptions = null,
         IReadOnlyList<FileEntry>? preloadedFileEntries = null)
     {
         _cwd = Paths.ResolvePath(cwd);
-        _sessionDir = Paths.NormalizePath(sessionDir);
+        var defaultSessionDir = SessionEntries.GetDefaultSessionDirPath(_cwd);
+        var normalizedCustom = customSessionDir is null ? null : Paths.NormalizePath(customSessionDir);
+        _customSessionDir = normalizedCustom is not null && !Paths.PathsEqual(normalizedCustom, defaultSessionDir)
+            ? normalizedCustom
+            : null;
+        _sessionDir = persist ? (_customSessionDir ?? defaultSessionDir) : "";
         _persist = persist;
-        _customSessionDir = customSessionDir;
-        if (_persist && _sessionDir.Length > 0 && !Directory.Exists(_sessionDir))
-        {
-            Directory.CreateDirectory(_sessionDir);
-        }
 
         if (sessionFile is not null)
         {
@@ -278,6 +283,8 @@ public sealed partial class SessionManager
             return;
         }
 
+        // TS: mkdirSync(dirname(sessionFile), { recursive: true }) —— 打开会话不建目录，首次写才建。
+        Directory.CreateDirectory(NodePath.Dirname(file));
         // TS openSync("w")：截断重写。按声明类型序列化，条目才带 `type` discriminator
         // （与 TS 的 JSON.stringify 形状一致）。
         using var stream = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.Read);
@@ -311,6 +318,8 @@ public sealed partial class SessionManager
                 return;
             }
 
+            // TS: mkdirSync(dirname(sessionFile), { recursive: true }) —— 打开会话不建目录，首次写才建。
+            Directory.CreateDirectory(NodePath.Dirname(file));
             // TS openSync("wx")：首写独占，文件已存在则抛（与 EEXIST 对应）。
             using (var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
             using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
@@ -386,10 +395,17 @@ public sealed partial class SessionManager
 
     public string GetCwd() => _cwd;
 
+    /// <summary>Directory where <c>/new</c>, <c>/fork</c> and <c>/clone</c> create session files.</summary>
     public string GetSessionDir() => _sessionDir;
 
-    /// <summary>上游 1.8.0：是否显式指定了自定义 session 目录，而非比较两个目录是否相同。</summary>
-    public bool UsesDefaultSessionDir() => !_customSessionDir;
+    /// <summary>The custom session directory, or <see langword="null"/> when using the cwd's default.</summary>
+    public string? GetCustomSessionDir() => _customSessionDir;
+
+    /// <summary>
+    /// 上游 1.8.0：是否使用 cwd 的默认 session 目录。显式传入但等于默认目录时照样算默认
+    /// （TS <c>customSessionDir === undefined</c>），不再比较两个路径是否相同。
+    /// </summary>
+    public bool UsesDefaultSessionDir() => _customSessionDir is null;
 
     public string GetSessionId() => _sessionId;
 
@@ -1067,14 +1083,14 @@ public sealed partial class SessionManager
     /// <param name="cwd">工作目录（存入会话头）。</param>
     /// <param name="sessionDir">可选会话目录；缺省用默认目录（会自动创建）。</param>
     public static SessionManager Create(string cwd, string? sessionDir = null, NewSessionOptions? options = null)
-    {
-        var dir = sessionDir is not null ? Paths.NormalizePath(sessionDir) : SessionFiles.GetDefaultSessionDir(cwd);
-        return new SessionManager(cwd, dir, null, true, sessionDir is not null, options);
-    }
+        => new(cwd, sessionDir, null, true, options);
 
     /// <summary>打开指定会话文件。对应 TS <c>SessionManager.open</c>。</summary>
     /// <param name="path">会话文件路径。</param>
-    /// <param name="sessionDir">可选会话目录（/new 或 /branch 用）；缺省取文件父目录。</param>
+    /// <param name="sessionDir">
+    /// 可选会话目录（<c>/new</c>、<c>/fork</c>、<c>/clone</c> 用）。v1.8.0 起缺省用会话 cwd 的默认
+    /// 目录，而不是打开文件所在目录；传文件所在目录可保留旧行为。
+    /// </param>
     /// <param name="cwdOverride">可选 cwd 覆盖（否则取会话头的 cwd）。</param>
     public static SessionManager Open(string path, string? sessionDir = null, string? cwdOverride = null)
     {
@@ -1099,9 +1115,8 @@ public sealed partial class SessionManager
         var cwd = cwdOverride
             ?? header?.Cwd
             ?? Directory.GetCurrentDirectory();
-        // 语料录于 1.8.0 之前，Open 未提供 sessionDir 时仍沿用打开文件所在目录。
-        var dir = sessionDir is not null ? Paths.NormalizePath(sessionDir) : NodePath.Resolve(resolvedPath, "..");
-        return new SessionManager(cwd, dir, resolvedPath, true, sessionDir is not null, null, preloadedFileEntries);
+        // v1.8.0 #12702：缺省目录取会话 cwd 的默认目录，而非打开文件所在目录。
+        return new SessionManager(cwd, sessionDir, resolvedPath, true, null, preloadedFileEntries);
     }
 
     /// <summary>继续最近的会话，没有则新建。对应 TS <c>SessionManager.continueRecent</c>。</summary>
@@ -1110,19 +1125,16 @@ public sealed partial class SessionManager
         var dir = sessionDir is not null ? Paths.NormalizePath(sessionDir) : SessionFiles.GetDefaultSessionDir(cwd);
         var filterCwd = sessionDir is not null && !Paths.PathsEqual(dir, SessionEntries.GetDefaultSessionDirPath(cwd));
         var mostRecent = SessionFiles.FindMostRecentSession(dir, filterCwd ? cwd : null);
-        if (mostRecent is not null)
-        {
-            return new SessionManager(cwd, dir, mostRecent, true);
-        }
-
-        return new SessionManager(cwd, dir, null, true);
+        return mostRecent is not null
+            ? new SessionManager(cwd, sessionDir, mostRecent, true)
+            : new SessionManager(cwd, sessionDir, null, true);
     }
 
     /// <summary>创建内存会话（不落盘），可选从外部持有的条目构建。对应 TS <c>SessionManager.inMemory</c>。</summary>
     public static SessionManager InMemory(
         string? cwd = null, NewSessionOptions? options = null, IReadOnlyList<FileEntry>? entries = null)
     {
-        return new SessionManager(cwd ?? Directory.GetCurrentDirectory(), "", null, false, false, options, entries);
+        return new SessionManager(cwd ?? Directory.GetCurrentDirectory(), null, null, false, options, entries);
     }
 
     /// <summary>
@@ -1148,6 +1160,7 @@ public sealed partial class SessionManager
                 $"Cannot fork: source session has no header: {resolvedSourcePath}");
         }
 
+        // fork 直接写新文件，所以目录必须在写之前就绪（打开会话本身不建目录）。
         var dir = sessionDir is not null
             ? Paths.NormalizePath(sessionDir)
             : SessionFiles.GetDefaultSessionDir(resolvedTargetCwd);
@@ -1194,7 +1207,7 @@ public sealed partial class SessionManager
             }
         }
 
-        return new SessionManager(resolvedTargetCwd, dir, newSessionFile, true);
+        return new SessionManager(resolvedTargetCwd, sessionDir, newSessionFile, true);
     }
 
     /// <summary>

@@ -90,9 +90,9 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
     /// <summary>The TS <c>setCatalog(catalog, serverUrl, options)</c>.</summary>
     public void SetCatalog(IReadOnlyList<LlamaModelInfo> catalog, string serverUrl, bool routerAutoload = false)
     {
-        var selectable = catalog.Where(model => ModelIsSelectable(model, routerAutoload)).ToList();
-        _models = selectable.Where(IsChatModel).Select(model => ToPiModel(model, serverUrl)).ToList();
-        _classifiers = selectable.Select(model => ToPiClassifierModel(model, serverUrl)).ToList();
+        var selectable = SelectableEntries(catalog, routerAutoload);
+        _models = selectable.Where(entry => IsChatModel(entry.Model)).Select(entry => ToPiModel(entry, serverUrl)).ToList();
+        _classifiers = selectable.Select(entry => ToPiClassifierModel(entry, serverUrl)).ToList();
     }
 
     // ------------------------------------------------------------------ auth
@@ -111,13 +111,19 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
         return value.Trim().Length > 0 ? LlamaModels.NormalizeLlamaServerUrl(value) : null;
     }
 
+    /// <summary>The TS <c>configuredServerUrl(credential, envServerUrl)</c>.</summary>
+    internal static string? ConfiguredServerUrl(Credential.ApiKey? credential, string? envServerUrl)
+    {
+        var configured = CredentialServerUrl(credential) ?? envServerUrl?.Trim();
+        return string.IsNullOrEmpty(configured) ? null : LlamaModels.NormalizeLlamaServerUrl(configured);
+    }
+
     /// <summary>The TS <c>resolveServerUrl(ctx, credential)</c>.</summary>
     internal static async Task<string?> ResolveServerUrlAsync(
         IAuthContext ctx, Credential.ApiKey? credential, CancellationToken cancellationToken)
     {
-        var configured = CredentialServerUrl(credential)
-            ?? (await ctx.EnvAsync(BaseUrlEnv, cancellationToken).ConfigureAwait(false))?.Trim();
-        return string.IsNullOrEmpty(configured) ? null : LlamaModels.NormalizeLlamaServerUrl(configured);
+        var envServerUrl = await ctx.EnvAsync(BaseUrlEnv, cancellationToken).ConfigureAwait(false);
+        return ConfiguredServerUrl(credential, envServerUrl);
     }
 
     /// <summary>The llama.cpp api-key auth (TS <c>auth.apiKey</c>).</summary>
@@ -211,20 +217,22 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             }
         }
 
-        if (context.AllowNetwork is false
-            || context.Signal.IsCancellationRequested
-            || context.Credential is not Credential.ApiKey credential)
+        if (context.AllowNetwork is false || context.Signal.IsCancellationRequested)
         {
             return;
         }
 
-        var serverUrl = CredentialServerUrl(credential);
+        // Refreshes get no AuthContext; Pi's default env is process.env. A server configured only
+        // through LLAMA_BASE_URL (with no stored credential) must still produce a model list.
+        var credential = context.Credential as Credential.ApiKey;
+        var serverUrl = ConfiguredServerUrl(credential, Environment.GetEnvironmentVariable(BaseUrlEnv));
         if (serverUrl is null)
         {
             return;
         }
 
-        var client = new LlamaClient(serverUrl, credential.Key);
+        var apiKey = credential?.Key ?? Environment.GetEnvironmentVariable(ApiKeyEnv);
+        var client = new LlamaClient(serverUrl, apiKey);
         var catalog = await client.ListAsync(context.Signal).ConfigureAwait(false);
         if (context.Signal.IsCancellationRequested)
         {
@@ -237,30 +245,31 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             return;
         }
 
-        var selectable = catalog.Where(model => ModelIsSelectable(model, routerAutoload)).ToList();
-        // Only loaded models expose their chat template without side effects. Unloaded autoload presets
+        var selectable = SelectableEntries(catalog, routerAutoload);
+        // Only loaded models expose their chat template without side effects. Unloaded autoload models
         // would need to be loaded, while querying sleeping models may wake them. Those models remain
         // without thinking support until they are loaded and a later catalog refresh discovers it.
         // Decision models need no template, and llama.cpp reports them in the catalog regardless of status.
         var refreshed = new List<ModelSpec>();
-        foreach (var model in selectable.Where(IsChatModel))
+        foreach (var entry in selectable.Where(entry => IsChatModel(entry.Model)))
         {
+            var model = entry.Model;
             var cached = cachedContextWindows.TryGetValue(model.Id, out var window) ? window : (long?)null;
             if (model.StatusValue != LlamaModelStatusValue.Loaded)
             {
-                refreshed.Add(ToPiModel(model, serverUrl, props: null, cached));
+                refreshed.Add(ToPiModel(entry, serverUrl, props: null, cached));
                 continue;
             }
 
             var props = await client.PropsAsync(context.Signal, model.Id).ConfigureAwait(false);
-            refreshed.Add(ToPiModel(model, serverUrl, props, cached));
+            refreshed.Add(ToPiModel(entry, serverUrl, props, cached));
         }
 
         var refreshedClassifiers = selectable
-            .Select(model => ToPiClassifierModel(
-                model,
+            .Select(entry => ToPiClassifierModel(
+                entry,
                 serverUrl,
-                cachedContextWindows.TryGetValue(model.Id, out var window) ? window : (long?)null))
+                cachedContextWindows.TryGetValue(entry.Model.Id, out var window) ? window : (long?)null))
             .ToList();
         if (context.Signal.IsCancellationRequested)
         {
@@ -292,12 +301,23 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             return true;
         }
 
-        // Unloaded presets are routable only when llama.cpp router autoload can load them on first use.
+        // Any unloaded model (preset, models-dir or HF cache) is routable when the router autoloads
+        // it on first use. The router loads the selected model on the first request.
         return routerAutoload
             && model.StatusValue == LlamaModelStatusValue.Unloaded
-            && !model.StatusFailed
-            && model.Source == "preset";
+            && !model.StatusFailed;
     }
+
+    /// <summary>
+    /// The TS <c>selectableEntries(catalog, routerAutoload)</c>: selectable entries in list order.
+    /// Kinds come from the whole catalog, so an unselectable preset still claims its repos.
+    /// </summary>
+    private static IReadOnlyList<LlamaCatalogEntry> SelectableEntries(
+        IReadOnlyList<LlamaModelInfo> catalog, bool routerAutoload)
+        => LlamaModelKinds.Classify(catalog)
+            .Where(entry => ModelIsSelectable(entry.Model, routerAutoload))
+            .OrderBy(entry => entry, Comparer<LlamaCatalogEntry>.Create(LlamaModelKinds.Compare))
+            .ToList();
 
     /// <summary>
     /// The TS <c>isDecisionModel</c>: llama.cpp ≥ 0.6.0 lists <c>decisions</c> in
@@ -356,14 +376,16 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             return cachedContextWindow.Value;
         }
 
-        var trainingContextWindow = model.MetaNCtxTrain;
+        // Unloaded models have no `meta`; the router reports their trained context as `context_length`.
+        var trainingContextWindow = model.MetaNCtxTrain ?? model.ContextLength;
         return trainingContextWindow is > 0 ? (long)trainingContextWindow.Value : 128000;
     }
 
-    /// <summary>The TS <c>toPiModel(model, serverUrl, props, cachedContextWindow)</c>.</summary>
+    /// <summary>The TS <c>toPiModel({ model, kind }, serverUrl, props, cachedContextWindow)</c>.</summary>
     internal static ModelSpec ToPiModel(
-        LlamaModelInfo model, string serverUrl, LlamaServerProps? props = null, long? cachedContextWindow = null)
+        LlamaCatalogEntry entry, string serverUrl, LlamaServerProps? props = null, long? cachedContextWindow = null)
     {
+        var model = entry.Model;
         var contextWindow = ContextWindowOf(model, cachedContextWindow);
         var reasoning = props?.ChatTemplate?.Contains("enable_thinking", StringComparison.Ordinal) == true;
 
@@ -409,14 +431,17 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             Cost = new ModelCostRates(0, 0, 0, 0),
             ContextWindow = contextWindow,
             MaxTokens = contextWindow,
+            Rank = LlamaModelKinds.Rank(entry.Kind),
+            Label = LlamaModelKinds.Label(entry.Kind),
             Compat = compat,
         };
     }
 
-    /// <summary>The TS <c>toPiClassifierModel(model, serverUrl, cachedContextWindow)</c>.</summary>
+    /// <summary>The TS <c>toPiClassifierModel({ model, kind }, serverUrl, cachedContextWindow)</c>.</summary>
     internal static ModelSpec ToPiClassifierModel(
-        LlamaModelInfo model, string serverUrl, long? cachedContextWindow = null)
+        LlamaCatalogEntry entry, string serverUrl, long? cachedContextWindow = null)
     {
+        var model = entry.Model;
         var decision = IsDecisionModel(model);
         // decision 模型若声明 image 输入，就按 llama.cpp 的 System One 样式发图：图片放在
         // images 数据 URL 里，而不是 TypeSafe 的 assets + 危险区图片头（#12282）。
@@ -433,6 +458,8 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             Input = image ? [ModelInput.Text, ModelInput.Image] : [ModelInput.Text],
             Cost = new ModelCostRates(0, 0, 0, 0),
             ContextWindow = ContextWindowOf(model, cachedContextWindow),
+            Rank = LlamaModelKinds.Rank(entry.Kind),
+            Label = LlamaModelKinds.Label(entry.Kind),
             Compat = image
                 ? new JsonObject { ["imageInput"] = "images", ["sendImageOptInHeader"] = false }
                 : null,
@@ -443,8 +470,7 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
     private static async Task<bool> RouterAutoloadEnabledAsync(
         LlamaClient client, IReadOnlyList<LlamaModelInfo> catalog, CancellationToken cancellationToken)
     {
-        if (!catalog.Any(model =>
-            model.StatusValue == LlamaModelStatusValue.Unloaded && model.Source == "preset"))
+        if (!catalog.Any(model => model.StatusValue == LlamaModelStatusValue.Unloaded))
         {
             return false;
         }

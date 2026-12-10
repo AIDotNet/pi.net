@@ -95,7 +95,10 @@ public static class CredentialPrint
             var models = modelRuntime.GetModels();
             foreach (var provider in modelRuntime.GetProviders())
             {
-                if (!credentialTypes.ContainsKey(provider.Id))
+                // Upstream 1.8.0 (#12667): an env var or a models.json apiKey is a configured
+                // credential even though it has no stored credential entry, so it must still be
+                // considered when resolving --model without --provider.
+                if (!credentialTypes.ContainsKey(provider.Id) && !modelRuntime.HasConfiguredAuth(provider.Id))
                 {
                     continue;
                 }

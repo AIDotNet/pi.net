@@ -49,21 +49,20 @@ public sealed class LlamaManagerView : IComponent, IFocusable, ILlamaUi
 
     public Task<LlamaManagerAction> ShowModels(string serverUrl, IReadOnlyList<LlamaModelInfo> models)
     {
-        var sorted = models
-            .OrderByDescending(model => model.StatusValue == LlamaModelStatusValue.Loaded)
-            .ThenBy(model => model.Id, StringComparer.CurrentCulture)
+        var sorted = LlamaModelKinds.Classify(models)
+            .OrderBy(entry => entry, Comparer<LlamaCatalogEntry>.Create(LlamaModelKinds.Compare))
             .ToList();
         var byId = new Dictionary<string, LlamaModelInfo>(StringComparer.Ordinal);
-        foreach (var model in sorted)
+        foreach (var entry in sorted)
         {
-            byId[model.Id] = model;
+            byId[entry.Model.Id] = entry.Model;
         }
 
-        var items = sorted.Select(model => new SelectItem
+        var items = sorted.Select(entry => new SelectItem
         {
-            Value = model.Id,
-            Label = model.Id,
-            Description = LlamaUi.ModelDescription(model),
+            Value = entry.Model.Id,
+            Label = entry.Model.Id,
+            Description = LlamaUi.ModelDescription(entry),
         }).ToList();
         items.Add(new SelectItem
         {

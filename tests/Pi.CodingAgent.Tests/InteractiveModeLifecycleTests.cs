@@ -24,7 +24,24 @@ public sealed class InteractiveModeLifecycleTests
             InteractiveModeLifecycle.FormatResumeCommand(
                 isTty: true,
                 isPersisted: true,
-                sessionFile: "/tmp/s.jsonl",
+                sessionFile: "/default/s.jsonl",
+                sessionFileExists: true,
+                usesDefaultSessionDir: true,
+                sessionDir: "/default",
+                sessionId: "s1",
+                appName: App));
+    }
+
+    [Fact]
+    public void ASessionOpenedFromOutsideTheSessionDirResumesByPath()
+    {
+        // Upstream 1.8.0 #11562: an id only finds files in the session directory.
+        Assert.Equal(
+            "pi --session /outside/s.jsonl",
+            InteractiveModeLifecycle.FormatResumeCommand(
+                isTty: true,
+                isPersisted: true,
+                sessionFile: "/outside/s.jsonl",
                 sessionFileExists: true,
                 usesDefaultSessionDir: true,
                 sessionDir: "/default",
@@ -63,7 +80,7 @@ public sealed class InteractiveModeLifecycleTests
             InteractiveModeLifecycle.FormatResumeCommand(
                 isTty: true,
                 isPersisted: true,
-                sessionFile: "/tmp/s.jsonl",
+                sessionFile: "/plain/s.jsonl",
                 sessionFileExists: true,
                 usesDefaultSessionDir: false,
                 sessionDir: "/plain",
@@ -80,7 +97,7 @@ public sealed class InteractiveModeLifecycleTests
             InteractiveModeLifecycle.FormatResumeCommand(
                 isTty: true,
                 isPersisted: true,
-                sessionFile: "/tmp/s.jsonl",
+                sessionFile: "/my dir/s.jsonl",
                 sessionFileExists: true,
                 usesDefaultSessionDir: false,
                 sessionDir: "/my dir",

@@ -51,9 +51,10 @@ public static class InteractiveModeAutocomplete
         IReadOnlyList<T> items,
         string prefix,
         Func<T, string> getSearchText,
-        Func<T, AutocompleteItem> toAutocompleteItem)
+        Func<T, AutocompleteItem> toAutocompleteItem,
+        Func<T, double>? getPenalty = null)
     {
-        var filtered = Fuzzy.Filter(items, prefix, getSearchText);
+        var filtered = Fuzzy.Filter(items, prefix, getSearchText, getPenalty);
         return filtered.Count == 0 ? null : filtered.Select(toAutocompleteItem).ToList();
     }
 

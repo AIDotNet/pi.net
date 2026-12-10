@@ -3,11 +3,21 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
-## [Unreleased]（v1.9.0 全量迁移进行中；逐条台账见 `docs/v1.9.0-disposition.md`。）
+## [Unreleased]（v1.9.0 全量迁移已完成；逐条台账见 `docs/v1.9.0-disposition.md`。）
 
 已确认上游 `v1.9.0`（`1a6ac0bd5`，2026-12-09）是当前最新正式版本（`git ls-remote --tags origin` 核对，
-其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 181 条。
+其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更已全部处置（已移植 236 条 / ➖ 不适用 233 条 / 待移植 0 条）。
 
+最后一批（v1.6.1..v1.9.0 收尾）：
+- llama.cpp 模型分类/排序/标签（`preset` / `models-dir` / `hf cache` / `same repo as` / `draft for`），
+  全源 unloaded 模型在路由自动加载下可选；`LLAMA_BASE_URL` / `LLAMA_API_KEY` 仅环境变量配置时
+  也能刷新目录；`context_length` 作为训练上下文回退。
+- `/login llama.cpp` 等待目录刷新后再给指引，文案改为 upstream 1.8.0；
+- `SessionManager.open(path)` 缺省用会话 cwd 的默认目录、打开不建目录（首次写才建），
+  外部路径打开的会话恢复提示给出文件路径（#11562）；
+- `pi auth print-api-key` / `print-bearer-token --model` 支持仅环境变量 / `models.json` 配置的 provider（#12667）；
+- MCP `toMcpModelContent(server, result, options)`：资源链接详情与读工具名、文本 blob、
+  二进制资源经调用方 saver 落盘，空内容回退结构化 JSON。
 - **MCP 字符串请求 id 归一化**（上游 #12205 / #12430）：服务器把客户端的整数 id 以字符串回显时，
   `JsonRpcId.NormalizeOwnRequestId` 把规范十进制字符串映射回整数，响应与 progressToken 都能匹配；
   端口的 StreamableHttpTransport 无上游的 resume-GET 分支，该侧改动不适用。新增 10 条用例。
@@ -23,7 +33,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 - **OAuth 回调服务器的非法 request target**（上游 1.9.0）：`TryResolveCallbackUrl` 对无法解析的
   目标回 400，不再从请求处理器里抛异常；新增 2 条用例。
 - **模型 `rank` / `label` 字段**（上游 1.9.0 #12926）：`ModelSpec` 与模型目录线格式支持可选排序/标签，
-  往返不丢字段；`/model` 的展示与排序仍在待移植清单中。
+  往返不丢字段；`/model` 与 `/llama` 的展示/排序已接入 Rank/Label。
 - **OAuth `signedInLabel`**（上游 1.9.0）：登录成功文案可自定义，缺省 `Logged in to <provider>`；CLI 与
   交互模式均已接线，新增 3 条用例。
 - **`pi.getAllTools()` 暴露 `outputSchema`**（上游 1.9.0）：`ToolInfo` 携带返回结构，新增断言。
