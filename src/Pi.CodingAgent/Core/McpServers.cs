@@ -434,6 +434,9 @@ public sealed class McpServerConfig(JsonObject value)
 
     public string? Type => Read("type");
 
+    /// <summary>上游 1.8.0：MCP 协议版本（"auto" 或 "2026-07-28"）。</summary>
+    public string? Protocol => Read("protocol");
+
     /// <summary>Defaults to <c>codemode</c>.</summary>
     public string? Exposure => Read("exposure");
 
