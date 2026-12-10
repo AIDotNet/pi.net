@@ -214,17 +214,17 @@ public static class OpenAiCompletions
             ? "anthropic"
             : null;
 
-        var thinkingFormat = isDeepSeek
+        // 上游 1.7.0（#12201）：Ant Ling 用 deepseek thinking 形态（thinking.type="disabled" 才能关闭），
+        // "ant-ling" 作为旧别名仍由 compat.thinkingFormat 接受，但检测不再产出它。
+        var thinkingFormat = isDeepSeek || isAntLing
             ? "deepseek"
             : isZai
                 ? "zai"
                 : isTogether
                     ? "together"
-                    : isAntLing
-                        ? "ant-ling"
-                        : isOpenRouter
-                            ? "openrouter"
-                            : "openai";
+                    : isOpenRouter
+                        ? "openrouter"
+                        : "openai";
 
         return new OpenAiCompletionsCompat
         {

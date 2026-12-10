@@ -85,6 +85,11 @@ public class OpenAiCompletionsWireTests
 
         var deepSeek = OpenAiCompletions.GetCompat(
             Spec(id: "deepseek-chat", provider: "deepseek", baseUrl: "https://api.deepseek.com/v1", reasoning: true));
+        // 上游 1.7.0（#12201）：Ant Ling 用 deepseek thinking 形态，thinking.type="disabled" 关闭思考。
+        var antLing = OpenAiCompletions.GetCompat(
+            Spec(id: "Ling-3.1-flash", provider: "ant-ling",
+                baseUrl: "https://api.ant-ling.com/v1", reasoning: true));
+        Assert.Equal("deepseek", antLing.ThinkingFormat);
         Assert.Equal("deepseek", deepSeek.ThinkingFormat);
         Assert.Equal("max_tokens", deepSeek.MaxTokensField);
         Assert.False(deepSeek.SupportsStore);
