@@ -142,6 +142,9 @@ public sealed record ToolInfo
 
     public required ToolSchema Parameters { get; init; }
 
+    /// <summary>上游 1.9.0：工具调用的返回结构（<c>outputSchema</c>），供扩展/codemode 判断脚本调用解析成什么。</summary>
+    public ToolSchema? OutputSchema { get; init; }
+
     public IReadOnlyList<string>? PromptGuidelines { get; init; }
 
     public required string Exposure { get; init; }

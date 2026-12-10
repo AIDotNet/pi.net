@@ -95,6 +95,12 @@ public sealed record ModelSpec
 
     public long MaxTokens { get; init; }
 
+    /// <summary>上游 1.9.0 #12926：同档模型中的排序（越小越优先），0 为缺省不改变既有顺序。</summary>
+    public int Rank { get; init; }
+
+    /// <summary>上游 1.9.0 #12926：模型来源标签（如 <c>preset</c> / <c>hf cache</c>），展示并参与搜索。</summary>
+    public string? Label { get; init; }
+
     /// <summary>模型级默认请求头。对应 TS <c>Model.headers</c>。</summary>
     public IReadOnlyDictionary<string, string>? Headers { get; init; }
 
@@ -217,7 +223,7 @@ public sealed class ModelCatalog
         var consumed = new HashSet<string>
         {
             "id", "name", "api", "provider", "baseUrl", "input", "cost", "type", "reasoning",
-            "contextWindow", "maxTokens", "headers", "thinkingLevelMap", "samplingParams",
+            "contextWindow", "maxTokens", "rank", "label", "headers", "thinkingLevelMap", "samplingParams",
             "samplingParamsByThinkingLevel", "compat", "inputLimits",
         };
         var extra = new JsonObject();
@@ -279,6 +285,8 @@ public sealed class ModelCatalog
             Reasoning = spec["reasoning"] is JsonValue { } reasoning && reasoning.TryGetValue<bool>(out var flag) && flag,
             ContextWindow = GetLong("contextWindow"),
             MaxTokens = GetLong("maxTokens"),
+            Rank = (int)GetLong("rank"),
+            Label = GetString("label"),
             InputLimits = inputLimits,
             Extra = extra.Count > 0 ? extra : null,
         };

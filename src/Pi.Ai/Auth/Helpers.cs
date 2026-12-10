@@ -69,11 +69,12 @@ public sealed class LazyOAuthAuth : IOAuthAuth
     private readonly Lazy<IOAuthAuth> _loaded;
 
     public LazyOAuthAuth(string name, Func<IOAuthAuth> load,
-        bool isSubscription = false, string? loginLabel = null)
+        bool isSubscription = false, string? loginLabel = null, string? signedInLabel = null)
     {
         Name = name;
         IsSubscription = isSubscription;
         LoginLabel = loginLabel;
+        SignedInLabel = signedInLabel;
         _loaded = new Lazy<IOAuthAuth>(load);
     }
 
@@ -82,6 +83,8 @@ public sealed class LazyOAuthAuth : IOAuthAuth
     public bool IsSubscription { get; }
 
     public string? LoginLabel { get; }
+
+    public string? SignedInLabel { get; }
 
     public Task<Credential.OAuth> LoginAsync(ProviderAuthInteraction interaction,
         LoginOptions? options = null, CancellationToken cancellationToken = default)

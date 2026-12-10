@@ -476,7 +476,7 @@ internal static class AuthLoginCommand
         }
 
         var headline = choice.Type == CredentialKind.OAuth
-            ? $"Logged in to {provider.Name}"
+            ? (provider.Auth?.OAuth?.SignedInLabel ?? $"Logged in to {provider.Name}")
             : $"Saved API key for {provider.Name}";
         terminal.Write($"{headline}. Credentials saved to {options.AuthPath}");
         await RefreshProviderCatalogAsync(provider, options).ConfigureAwait(false);

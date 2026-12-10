@@ -80,6 +80,10 @@ public static class ModelSpecJson
             if (model.MaxTokens != 0) result["maxTokens"] = model.MaxTokens;
         }
 
+        // 上游 1.9.0：rank/label 是可选模型字段；缺省 rank=0 与 label=null 不写出，保持线格式不变。
+        if (model.Rank != 0) result["rank"] = model.Rank;
+        if (model.Label is { } label) result["label"] = label;
+
         if (model.Headers is { } headers)
         {
             var headersObject = new JsonObject();

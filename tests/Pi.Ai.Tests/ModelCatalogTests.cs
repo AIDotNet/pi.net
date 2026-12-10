@@ -334,6 +334,45 @@ public class ModelCatalogTests
         Assert.Null(model.Extra);
     }
 
+    /// <summary>上游 1.9.0 #12926：可选 rank/label 解析进强类型模型，并原样回写线格式；缺省不改变既有行为。</summary>
+    [Fact]
+    public void RankAndLabelRoundTrip()
+    {
+        var parsed = System.Text.Json.Nodes.JsonNode.Parse(
+            """
+            {
+              "openai-completions": {
+                "chat:m1": {"id":"m1","name":"M1","api":"openai-completions","provider":"p","baseUrl":"https://x","input":["text"],"rank":2,"label":"hf cache · draft for preset"}
+              }
+            }
+            """);
+        var groups = Assert.IsType<System.Text.Json.Nodes.JsonObject>(parsed);
+        var catalog = ModelCatalog.Load("p", groups);
+        var model = catalog.ChatModels["m1"];
+        Assert.Equal(2, model.Rank);
+        Assert.Equal("hf cache · draft for preset", model.Label);
+        Assert.False(model.Extra?.ContainsKey("rank") ?? false);
+        Assert.False(model.Extra?.ContainsKey("label") ?? false);
+
+        var json = Pi.Ai.Models.ModelSpecJson.ToJsonObject(model);
+        Assert.Equal(2, json["rank"]?.GetValue<int>());
+        Assert.Equal("hf cache · draft for preset", json["label"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public void RankAndLabelDefaultToZeroAndNull()
+    {
+        var parsed = System.Text.Json.Nodes.JsonNode.Parse(
+            """
+            {"openai-completions":{"chat:m1":{"id":"m1","name":"M1","api":"openai-completions","provider":"p","baseUrl":"https://x","input":["text"]}}}
+            """);
+        var catalog = ModelCatalog.Load("p", Assert.IsType<System.Text.Json.Nodes.JsonObject>(parsed));
+        var model = catalog.ChatModels["m1"];
+        Assert.Equal(0, model.Rank);
+        Assert.Null(model.Label);
+        Assert.Null(Pi.Ai.Models.ModelSpecJson.ToJsonObject(model)["rank"]);
+    }
+
     [Fact]
     public void InputLimitsAbsentYieldsNull()
     {

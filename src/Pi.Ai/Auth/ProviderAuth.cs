@@ -24,6 +24,12 @@ public interface IOAuthAuth
     /// <summary>OAuth 登录选项的选择器标签，如 "Sign in with SuperGrok or X Premium"。</summary>
     string? LoginLabel => null;
 
+    /// <summary>上游 1.9.0：登录成功后展示的文案；缺省为 "Logged in to &lt;provider&gt;"。</summary>
+    string? SignedInLabel => null;
+
+    /// <summary>登录成功文案（<see cref="SignedInLabel"/> 优先）。</summary>
+    string SignedInText => SignedInLabel ?? $"Logged in to {Name}";
+
     /// <summary>交互式登录，产出初始凭据（网络调用）。</summary>
     Task<Credential.OAuth> LoginAsync(ProviderAuthInteraction interaction,
         LoginOptions? options = null, CancellationToken cancellationToken = default);

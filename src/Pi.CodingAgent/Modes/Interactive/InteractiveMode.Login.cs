@@ -361,8 +361,9 @@ public partial class InteractiveMode
     private async Task CompleteProviderAuthenticationAsync(
         string providerId, string providerName, CredentialKind authType, ModelSpec? previousModel)
     {
+        var oauthProvider = Session.ModelRuntime.GetProvider(providerId);
         var actionLabel = authType == CredentialKind.OAuth
-            ? $"Logged in to {providerName}"
+            ? (oauthProvider?.Auth?.OAuth?.SignedInLabel ?? $"Logged in to {providerName}")
             : $"Saved API key for {providerName}";
         var session = Session;
         var defaultModelId = ModelResolver.GetDefaultModelId(providerId);

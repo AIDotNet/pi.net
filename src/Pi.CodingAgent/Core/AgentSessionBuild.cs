@@ -544,6 +544,7 @@ public partial class AgentSession
                 Name = definition.Name,
                 Description = definition.Description,
                 Parameters = definition.Parameters,
+                OutputSchema = definition.OutputSchema,
                 PromptGuidelines = definition.PromptGuidelines,
                 Exposure = GetToolExposure(definition.Name),
                 ReachesTools = definition.ReachesTools,

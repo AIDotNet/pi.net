@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 ## [Unreleased]（v1.9.0 全量迁移进行中；逐条台账见 `docs/v1.9.0-disposition.md`。）
 
 已确认上游 `v1.9.0`（`1a6ac0bd5`，2026-12-09）是当前最新正式版本（`git ls-remote --tags origin` 核对，
-其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 9 条。
+其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 12 条。
 
 - **MCP 字符串请求 id 归一化**（上游 #12205 / #12430）：服务器把客户端的整数 id 以字符串回显时，
   `JsonRpcId.NormalizeOwnRequestId` 把规范十进制字符串映射回整数，响应与 progressToken 都能匹配；
@@ -22,6 +22,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 - **`fuzzyFilter` 的 `getPenalty`**（上游 1.9.0 #12926）：可选惩罚加到匹配分上，在相近匹配中降权但不隐藏。
 - **OAuth 回调服务器的非法 request target**（上游 1.9.0）：`TryResolveCallbackUrl` 对无法解析的
   目标回 400，不再从请求处理器里抛异常；新增 2 条用例。
+- **模型 `rank` / `label` 字段**（上游 1.9.0 #12926）：`ModelSpec` 与模型目录线格式支持可选排序/标签，
+  往返不丢字段；`/model` 的展示与排序仍在待移植清单中。
+- **OAuth `signedInLabel`**（上游 1.9.0）：登录成功文案可自定义，缺省 `Logged in to <provider>`；CLI 与
+  交互模式均已接线，新增 3 条用例。
+- **`pi.getAllTools()` 暴露 `outputSchema`**（上游 1.9.0）：`ToolInfo` 携带返回结构，新增断言。
 
 ## [1.6.0] - 2026-11-20
 

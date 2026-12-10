@@ -203,6 +203,9 @@ public sealed class AgentSessionBuildTests : IDisposable
         var allNames = session.GetAllTools().Select(tool => tool.Name).ToList();
         Assert.Equal(ToolIndex.AllToolNames, allNames);
         Assert.All(session.GetAllTools(), tool => Assert.Equal(ToolExposure.Direct, tool.Exposure));
+        // 上游 1.9.0：pi.getAllTools() 暴露每个工具的 outputSchema。
+        Assert.NotNull(session.GetAllTools().Single(tool => tool.Name == "bash").OutputSchema);
+        Assert.NotNull(session.GetAllTools().Single(tool => tool.Name == "read").OutputSchema);
 
         // TS 默认活跃四件套（_buildRuntime 的 defaultActiveToolNames）。
         Assert.Equal(["read", "bash", "edit", "write"], session.GetActiveToolNames());
