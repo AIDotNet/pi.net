@@ -423,6 +423,7 @@ public partial class AgentSession
         => new(command, result.Output, result.ExitCode, result.Cancelled, result.Truncated, timestamp)
         {
             FullOutputPath = result.FullOutputPath,
+            FullOutputError = result.FullOutputError,
             ExcludeFromContext = excludeFromContext,
         };
 

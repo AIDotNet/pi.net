@@ -21,6 +21,9 @@ public sealed record OutputSnapshot
     public required Truncate.TruncationResult Truncation { get; init; }
 
     public string? FullOutputPath { get; init; }
+
+    /// <summary>上游 1.6.1：完整输出无法落盘时的原因（保留已截断输出，不崩溃）。</summary>
+    public string? FullOutputError { get; init; }
 }
 
 /// <summary>Port of the TS <c>FullOutput</c>.</summary>
@@ -63,6 +66,7 @@ public sealed class OutputAccumulator
     private bool _finished;
 
     private string? _tempFilePath;
+    private string? _tempFileError;
     private FileStream? _tempFileStream;
 
     public OutputAccumulator(OutputAccumulatorOptions? options = null)
@@ -145,6 +149,7 @@ public sealed class OutputAccumulator
             Content = truncation.Content,
             Truncation = truncation,
             FullOutputPath = _tempFilePath,
+            FullOutputError = _tempFileError,
         };
     }
 
@@ -303,15 +308,25 @@ public sealed class OutputAccumulator
             return;
         }
 
-        var (path, stream) = OutputFiles.CreateOutputFileStream(_tempFilePrefix, ".log");
-        _tempFilePath = path;
-        _tempFileStream = stream;
-        foreach (var chunk in _rawChunks)
+        try
         {
-            stream.Write(chunk, 0, chunk.Length);
+            var (path, stream) = OutputFiles.CreateOutputFileStream(_tempFilePrefix, ".log");
+            _tempFilePath = path;
+            _tempFileStream = stream;
+            foreach (var chunk in _rawChunks)
+            {
+                stream.Write(chunk, 0, chunk.Length);
+            }
+            _rawChunks.Clear();
         }
-
-        _rawChunks.Clear();
+        catch (Exception error)
+        {
+            // 上游 1.6.1 #10585：/tmp 满、配额或权限问题不能让 pi 崩溃；保留内存中的截断输出并报告原因。
+            _tempFileError = error.Message;
+            _tempFilePath = null;
+            _tempFileStream?.Dispose();
+            _tempFileStream = null;
+        }
     }
 
     /// <summary>The TS <c>decoder.decode(data, { stream: true })</c>: an incomplete trailing sequence is held back.</summary>

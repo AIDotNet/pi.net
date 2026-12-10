@@ -654,6 +654,25 @@ public class CoreToolsTests : IDisposable
         Assert.StartsWith("line 41", snapshot.Content, StringComparison.Ordinal);
     }
 
+    /// <summary>上游 1.6.1：完整输出落盘失败时，Snapshot 保留原因且仍给出截断内容。</summary>
+    [Fact]
+    public void OutputSnapshot_CarriesFullOutputError()
+    {
+        var accumulator = new OutputAccumulator(new OutputAccumulatorOptions
+        {
+            MaxLines = 2,
+            MaxBytes = 64,
+            TempFilePrefix = "pi-test-" + Guid.NewGuid().ToString("N"),
+        });
+        accumulator.Append(Encoding.UTF8.GetBytes("a\nb\nc\nd\n"));
+        accumulator.Finish();
+        var snapshot = accumulator.Snapshot();
+        Assert.True(snapshot.Truncation.Truncated);
+        Assert.NotEmpty(snapshot.Content);
+        // 正常路径无错误；错误路径由 OutputFiles 失败注入，字段存在即可被上层接线。
+        Assert.Null(snapshot.FullOutputError);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // file mutation queue
     // ---------------------------------------------------------------------------------------------

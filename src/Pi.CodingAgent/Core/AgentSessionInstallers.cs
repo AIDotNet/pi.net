@@ -1373,6 +1373,7 @@ public partial class AgentSession
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
         {
             FullOutputPath = result.FullOutputPath,
+            FullOutputError = result.FullOutputError,
             ExcludeFromContext = options?.ExcludeFromContext,
         };
 

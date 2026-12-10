@@ -76,6 +76,11 @@ public sealed record ExtensionUIDialogOptions
 
     /// <summary>Timeout in milliseconds. The dialog auto-dismisses with a live countdown.</summary>
     public int? TimeoutMs { get; init; }
+
+    /// <summary>
+    /// 上游 1.6.1：对话框向终端报告的 blocked 状态类型（权限请求 / 问题 / 登录）。
+    /// </summary>
+    public ProgramStatusKind? BlockedKind { get; init; }
 }
 
 /// <summary>Options for extension widgets. TS <c>ExtensionWidgetOptions</c>.</summary>

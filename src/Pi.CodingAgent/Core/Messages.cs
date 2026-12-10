@@ -40,6 +40,9 @@ public sealed record BashExecutionMessage(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? FullOutputPath { get; init; }
 
+    /// <summary>上游 1.6.1：完整输出无法落盘的原因。</summary>
+    public string? FullOutputError { get; init; }
+
     /// <summary>true 时该消息不进 LLM 上下文（<c>!!</c> 前缀）。对应 TS <c>excludeFromContext?</c>。</summary>
     [JsonPropertyName("excludeFromContext")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

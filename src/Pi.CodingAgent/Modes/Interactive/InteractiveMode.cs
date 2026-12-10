@@ -1138,7 +1138,7 @@ public partial class InteractiveMode
                 OnToggleToolsExpanded = ToggleToolOutputExpansion,
             });
 
-        PushExtensionDialog(selector, new BlockedStatus(ProgramStatusKind.Question, title));
+        PushExtensionDialog(selector, new BlockedStatus(opts?.BlockedKind ?? ProgramStatusKind.Question, title));
         if (completion.Task.IsCompleted)
         {
             // The abort signal fired before the dialog was mounted.
@@ -1197,7 +1197,7 @@ public partial class InteractiveMode
                 Timeout = opts?.TimeoutMs,
             });
 
-        PushExtensionDialog(input, new BlockedStatus(ProgramStatusKind.Question, title));
+        PushExtensionDialog(input, new BlockedStatus(opts?.BlockedKind ?? ProgramStatusKind.Question, title));
         if (completion.Task.IsCompleted)
         {
             DisposeWidget(input);

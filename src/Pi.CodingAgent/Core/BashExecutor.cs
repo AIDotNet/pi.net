@@ -45,6 +45,9 @@ public sealed record BashResult
 
     /// <summary>超出截断阈值时，完整输出所在的临时文件路径。</summary>
     public string? FullOutputPath { get; init; }
+
+    /// <summary>上游 1.6.1：完整输出无法落盘的原因。</summary>
+    public string? FullOutputError { get; init; }
 }
 
 /// <summary>
@@ -80,6 +83,7 @@ public static class BashExecutor
         // Unfinished escape sequence at the end of the previous chunk, completed by the next chunk.
         var pendingAnsi = string.Empty;
 
+        string? tempFileError = null;
         void EnsureTempFile()
         {
             if (tempFilePath is not null)
@@ -87,14 +91,26 @@ public static class BashExecutor
                 return;
             }
 
-            (tempFilePath, tempFileStream) = OutputFiles.CreateOutputFileStream("pi-bash", ".log");
-            tempFileWriter = new StreamWriter(tempFileStream, Encoding.UTF8, leaveOpen: false)
+            try
             {
-                AutoFlush = true,
-            };
-            foreach (var chunk in outputChunks)
+                (tempFilePath, tempFileStream) = OutputFiles.CreateOutputFileStream("pi-bash", ".log");
+                tempFileWriter = new StreamWriter(tempFileStream, Encoding.UTF8, leaveOpen: false)
+                {
+                    AutoFlush = true,
+                };
+                foreach (var chunk in outputChunks)
+                {
+                    tempFileWriter.Write(chunk);
+                }
+            }
+            catch (Exception error)
             {
-                tempFileWriter.Write(chunk);
+                // 上游 1.6.1 #10585：落盘失败时保留内存中的截断输出并报告原因，而不是崩溃。
+                tempFileError = error.Message;
+                tempFilePath = null;
+                tempFileWriter?.Dispose();
+                tempFileWriter = null;
+                tempFileStream = null;
             }
         }
 
@@ -190,6 +206,7 @@ public static class BashExecutor
             Cancelled = cancelled,
             Truncated = discardedOutput || truncationResult.Truncated,
             FullOutputPath = tempFilePath,
+            FullOutputError = tempFileError,
         };
     }
 }

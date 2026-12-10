@@ -15,6 +15,9 @@ public sealed record BashToolDetails
     public Truncate.TruncationResult? Truncation { get; init; }
 
     public string? FullOutputPath { get; init; }
+
+    /// <summary>上游 1.6.1：完整输出无法落盘的原因。</summary>
+    public string? FullOutputError { get; init; }
 }
 
 /// <summary>
@@ -544,6 +547,7 @@ public static class BashTool
                         {
                             Truncation = truncation,
                             FullOutputPath = snapshot.FullOutputPath,
+                            FullOutputError = snapshot.FullOutputError,
                         };
                         var startLine = truncation.TotalLines - truncation.OutputLines + 1;
                         var endLine = truncation.TotalLines;
@@ -626,6 +630,10 @@ public static class BashTool
                     if (fullOutput.Truncated && finalSnapshot.FullOutputPath is not null)
                     {
                         structuredContent["full_output_path"] = finalSnapshot.FullOutputPath;
+                    }
+                    if (fullOutput.Truncated && finalSnapshot.FullOutputError is { } saveError)
+                    {
+                        structuredContent["full_output_error"] = saveError;
                     }
 
                     if (exitCode.Value != 0)
