@@ -160,7 +160,44 @@ public static class CodemodePrelude
 		"ALL_TOOLS lists every tool; searchTools(query) finds tools by topic.",
 	);
 
-	const namespaces = new Map();
+	// 上游 1.9.0：命名空间成员访问 —— tools.mcp__radius.members_list() 与 tools.mcp.radius.members_list()
+// 都解析为 tools.mcp__radius__members_list()。命名空间本身不出现在 tools/ALL_TOOLS 列表里。
+const toolNames = allTools.map((tool) => tool.name);
+function namespaceMembers(prefix) {
+        const tree = Object.create(null);
+        let count = 0;
+        for (const name of toolNames) {
+                if (!name.startsWith(prefix + "__")) continue;
+                count++;
+                const rest = name.slice(prefix.length + 2).split("__");
+                let node = tree;
+                for (let i = 0; i < rest.length - 1; i++) {
+                        if (!node[rest[i]]) node[rest[i]] = Object.create(null);
+                        node = node[rest[i]];
+                }
+                node[rest[rest.length - 1]] = tools[name];
+        }
+        if (count === 0) return null;
+        // 冻结每一层（浅层足够：成员是冻结函数/嵌套对象）。
+        const freezeTree = (node) => {
+                for (const key of Object.keys(node)) {
+                        if (typeof node[key] === "object" && node[key] !== null) freezeTree(node[key]);
+                }
+                return Object.freeze(node);
+        };
+        return freezeTree(tree);
+}
+const toolsWithNamespaces = new Proxy(toolsProxy, {
+        get(object, property, receiver) {
+                if (typeof property !== "string") return Reflect.get(object, property, receiver);
+                // 命名空间要先于 guard 的「未知成员抛错」检查：tools.mcp__radius.members_list() /
+                // tools.mcp.radius.members_list() 都不是真实工具名，不能让 guard 先抛。
+                const ns = namespaceMembers(property);
+                if (ns) return ns;
+                return Reflect.get(object, property, receiver);
+        },
+});
+const namespaces = new Map();
 	for (const { name, spread } of parse(globalsJson)) {
 		const fn = caller("global", name, spread);
 		const dot = name.indexOf(".");
@@ -356,7 +393,7 @@ public static class CodemodePrelude
 	}
 	Object.freeze(console);
 
-	Object.defineProperty(globalThis, "tools", { value: toolsProxy, enumerable: true });
+	Object.defineProperty(globalThis, "tools", { value: toolsWithNamespaces, enumerable: true });
 	Object.defineProperty(globalThis, "ALL_TOOLS", { value: allTools, enumerable: true });
 	Object.defineProperty(globalThis, "console", { value: console, enumerable: true });
 	Object.defineProperty(globalThis, "text", { value: text, enumerable: true });

@@ -314,4 +314,40 @@ public class JintEngineTests
         Assert.Equal("NaN Infinity -Infinity", console.Value);
         await sandbox.CloseAsync();
     }
+
+    /// <summary>上游 1.9.0：tools.mcp__radius.members_list() 与 tools.mcp.radius.members_list() 调用同一工具。</summary>
+    [Fact]
+    public async Task NamespaceMemberAccessCallsTheFlatTool()
+    {
+        var seen = new List<JsonNode?>();
+        var sandbox = Sandbox(new CodemodeSandboxOptions
+        {
+            Tools =
+            [
+                new CodemodeTool
+                {
+                    Name = "mcp__radius__members_list",
+                    Description = "List members.",
+                    Execute = (args, _) =>
+                    {
+                        seen.Add(args);
+                        return Task.FromResult<JsonNode?>(JsonValue.Create("ok"));
+                    },
+                },
+            ],
+        });
+
+        var result = await sandbox.ExecuteAsync("""
+            const a = await tools.mcp__radius.members_list({ q: 1 });
+            const b = await tools.mcp.radius.members_list({ q: 2 });
+            return [a, b];
+            """);
+
+        if (result is CodemodeResult.Failure failure)
+            throw new Exception("codemode failed: " + failure.Error?.Message);
+        var success = Assert.IsType<CodemodeResult.Success>(result);
+        Assert.Equal("""["ok","ok"]""", success.Value?.ToJsonString());
+        Assert.Equal(2, seen.Count);
+        await sandbox.CloseAsync();
+    }
 }
