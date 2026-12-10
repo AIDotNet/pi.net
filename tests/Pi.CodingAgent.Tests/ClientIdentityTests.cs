@@ -29,35 +29,19 @@ public sealed class ClientIdentityTests : IDisposable
         Assert.StartsWith($"pi/{Config.Version} (", Identity.FormatUserAgent(identity));
     }
 
+    /// <summary>上游 1.7.0：安装遥测移除后，无论旧设置或 PI_TELEMETRY 为何都不再附带归属头。</summary>
     [Fact]
-    public void AttributesToPiOnlyWhileInstallTelemetryIsEnabled()
+    public void NoAttributionAfterInstallTelemetryRemoval()
     {
-        var enabled = ClientIdentitySource.GetClientIdentity(Settings(installTelemetry: true));
-        Assert.Same(Identity.PiAttribution, enabled.Attribution);
-        Assert.Equal(
-            new Dictionary<string, string>
-            {
-                ["HTTP-Referer"] = "https://pi.dev",
-                ["X-OpenRouter-Title"] = "pi",
-                ["X-OpenRouter-Categories"] = "cli-agent",
-            },
-            Identity.GetAttributionHeaders(new ClientIdentityTarget("openrouter", "https://openrouter.ai/api/v1"), enabled));
-
-        // 关闭时是显式 null（而不是「未设置」），才能压掉被合并进来的归属。
-        var disabled = ClientIdentitySource.GetClientIdentity(Settings(installTelemetry: false));
-        Assert.True(disabled.AttributionSet);
-        Assert.Null(disabled.Attribution);
-        Assert.Empty(Identity.GetAttributionHeaders(
-            new ClientIdentityTarget("openrouter", "https://openrouter.ai/api/v1"), disabled));
-    }
-
-    [Fact]
-    public void EnvironmentVariableOverridesTheSetting()
-    {
+        foreach (var setting in new[] { true, false })
+        {
+            var identity = ClientIdentitySource.GetClientIdentity(Settings(setting));
+            Assert.True(identity.AttributionSet);
+            Assert.Null(identity.Attribution);
+            Assert.Empty(Identity.GetAttributionHeaders(
+                new ClientIdentityTarget("openrouter", "https://openrouter.ai/api/v1"), identity));
+        }
         Environment.SetEnvironmentVariable("PI_TELEMETRY", "1");
-        Assert.Same(Identity.PiAttribution, ClientIdentitySource.GetClientIdentity(Settings(false)).Attribution);
-
-        Environment.SetEnvironmentVariable("PI_TELEMETRY", "0");
         Assert.Null(ClientIdentitySource.GetClientIdentity(Settings(true)).Attribution);
     }
 }

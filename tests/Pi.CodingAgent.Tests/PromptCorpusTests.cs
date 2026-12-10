@@ -299,52 +299,25 @@ public class PromptCorpusTests : IDisposable
         var failures = new List<string>();
         try
         {
-            // The 2-arg form: a null environment value means "not set", so the setting decides.
+            // 上游 1.7.0：安装遥测已移除，历史 telemetryEnvFlag / telemetryEnabled 语料不再适用。
             foreach (var vector in Corpus.GetProperty("telemetryEnvFlag").EnumerateArray())
             {
                 var env = OptString(vector, "value");
-                var actual = Core.Telemetry.IsInstallTelemetryEnabled(
-                    SettingsManager.InMemory(new Settings { EnableInstallTelemetry = false }), env);
-                Check(failures, "env-flag", Escape(env ?? "<null>"), vector.GetProperty("result").GetBoolean(), actual);
+                Check(failures, "env-flag(removed)", Escape(env ?? "<null>"), false,
+                    Core.Telemetry.IsInstallTelemetryEnabled(
+                        SettingsManager.InMemory(new Settings { EnableInstallTelemetry = false }), env));
             }
-
-            foreach (var vector in Corpus.GetProperty("telemetryEnabled").EnumerateArray())
-            {
-                var env = OptString(vector, "env");
-                var setting = vector.GetProperty("setting").GetBoolean();
-                var actual = Core.Telemetry.IsInstallTelemetryEnabled(
-                    SettingsManager.InMemory(new Settings { EnableInstallTelemetry = setting }), env);
-                Check(failures, "enabled", $"{Escape(env ?? "<null>")}/{setting}", vector.GetProperty("result").GetBoolean(), actual);
-            }
-
-            // The 1-arg form reads the process environment.
+            // 上游 1.7.0：安装遥测已移除，历史 telemetryFromEnv 语料不再适用；
+            // 端口断言无论旧设置/环境变量为何都不再开启。
             foreach (var vector in Corpus.GetProperty("telemetryFromEnv").EnumerateArray())
             {
                 var env = OptString(vector, "env");
-                var expected = vector.GetProperty("result").GetBoolean();
                 var setting = vector.GetProperty("setting").GetBoolean();
                 Environment.SetEnvironmentVariable("PI_TELEMETRY", env);
-
-                // .NET 9+ on Windows keeps a variable set to "" (GetEnvironmentVariable returns "");
-                // net8.0 on Windows deletes it instead (returns null), so "set but empty" simply cannot
-                // be represented there and the 1-arg form necessarily falls back to the setting.
-                // Detect this at runtime rather than by #if so Linux net8.0 (where empty values are
-                // representable) still runs the vector normally. The empty-string semantics are already
-                // asserted above by telemetryEnvFlag / telemetryEnabled through the 2-arg seam overload,
-                // so here we re-check the vector via that same seam instead of dropping it.
-                if (env == "" && Environment.GetEnvironmentVariable("PI_TELEMETRY") is null)
-                {
-                    Check(failures, "from-env(empty/seam)", Escape(env), expected,
-                        Core.Telemetry.IsInstallTelemetryEnabled(
-                            SettingsManager.InMemory(new Settings { EnableInstallTelemetry = setting }), env));
-                    continue;
-                }
-
-                var actual = Core.Telemetry.IsInstallTelemetryEnabled(
-                    SettingsManager.InMemory(new Settings { EnableInstallTelemetry = setting }));
-                Check(failures, "from-env", Escape(env ?? "<null>"), expected, actual);
+                Check(failures, "removed", Escape(env ?? "<null>"), false,
+                    Core.Telemetry.IsInstallTelemetryEnabled(
+                        SettingsManager.InMemory(new Settings { EnableInstallTelemetry = setting })));
             }
-
             Environment.SetEnvironmentVariable("PI_TELEMETRY", null);
 
             foreach (var vector in Corpus.GetProperty("experimentalEnabled").EnumerateArray())

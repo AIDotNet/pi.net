@@ -318,7 +318,7 @@ public partial class InteractiveMode
         {
             // Fresh install - record the version, send telemetry, don't show changelog
             SettingsManager.SetLastChangelogVersion(Config.Version);
-            ReportInstallTelemetry(Config.Version);
+            // 上游 1.7.0：不再上报安装/更新遥测。
             return null;
         }
 
@@ -333,7 +333,7 @@ public partial class InteractiveMode
         if (newEntries.Count > 0)
         {
             SettingsManager.SetLastChangelogVersion(Config.Version);
-            ReportInstallTelemetry(Config.Version);
+            // 上游 1.7.0：不再上报安装/更新遥测。
             return string.Join("\n\n", newEntries.Select(e => Changelog.NormalizeChangelogLinks(e.Content, e)));
         }
 

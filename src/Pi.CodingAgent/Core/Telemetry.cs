@@ -18,17 +18,14 @@ public static class Telemetry
     /// Whether install telemetry is on: the environment variable when it is set at all, otherwise the
     /// stored setting (default true).
     /// </summary>
-    public static bool IsInstallTelemetryEnabled(SettingsManager settingsManager) =>
-        IsInstallTelemetryEnabled(settingsManager, Environment.GetEnvironmentVariable(TelemetryEnvVar));
+    // 上游 1.7.0：pi 不再为新安装/更新上报遥测，设置与 PI_TELEMETRY 覆盖一并移除。
+    public static bool IsInstallTelemetryEnabled(SettingsManager settingsManager) => false;
 
     /// <summary>
     /// The seam-taking overload. <paramref name="telemetryEnv"/> <see langword="null"/> means "not set",
     /// which falls back to the setting; an empty string is a set-but-falsy value, exactly like TS.
     /// </summary>
-    public static bool IsInstallTelemetryEnabled(SettingsManager settingsManager, string? telemetryEnv) =>
-        telemetryEnv is not null
-            ? IsTruthyEnvFlag(telemetryEnv)
-            : settingsManager.GetEnableInstallTelemetry();
+    public static bool IsInstallTelemetryEnabled(SettingsManager settingsManager, string? telemetryEnv) => false;
 
     /// <summary>TS <c>isTruthyEnvFlag</c>: only <c>1</c>, <c>true</c> and <c>yes</c> (any case) are on.</summary>
     internal static bool IsTruthyEnvFlag(string? value)
