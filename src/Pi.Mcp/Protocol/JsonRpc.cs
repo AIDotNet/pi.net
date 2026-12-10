@@ -103,6 +103,10 @@ public class McpError(long code, string message, JsonNode? data = null) : Except
 /// <summary>连接关闭异常。对应 TS <c>McpConnectionClosedError</c>。</summary>
 public sealed class McpConnectionClosedError(string message = "MCP connection closed") : Exception(message);
 
+/// <summary>上游 1.8.0：initialize 与 server/discover 都失败时抛出。</summary>
+public sealed class McpInitializeRejectedError(string message = "MCP initialize was rejected")
+    : Exception(message);
+
 /// <summary>超时异常。对应 TS <c>McpTimeoutError</c>。</summary>
 public sealed class McpTimeoutError(long timeoutMs)
     : Exception($"MCP request timed out after {timeoutMs}ms")

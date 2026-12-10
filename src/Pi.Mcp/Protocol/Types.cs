@@ -11,9 +11,12 @@ public static class McpProtocolVersions
 {
     public const string Latest = "2025-11-25";
 
+    /// <summary>上游 1.8.0：无状态协议修订（initialize 被拒时使用）。</summary>
+    public const string Stateless = "2026-07-28";
+
     public static readonly IReadOnlyList<string> Supported =
     [
-        Latest, "2025-06-18", "2025-03-26", "2024-11-05",
+        Latest, "2025-06-18", "2025-03-26", "2024-11-05", Stateless,
     ];
 
     public static bool IsSupported(string version) => Supported.Contains(version);

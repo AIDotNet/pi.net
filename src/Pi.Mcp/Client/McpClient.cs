@@ -94,9 +94,29 @@ public sealed class McpClient
                     ["version"] = _options.Version,
                 },
             };
-            var raw = await RequestInternalAsync(
-                "initialize", initializeParams, McpRequestOptions.None, allowConnecting: true,
-                cancellationToken).ConfigureAwait(false);
+            JsonNode? raw;
+            try
+            {
+                raw = await RequestInternalAsync(
+                    "initialize", initializeParams, McpRequestOptions.None, allowConnecting: true,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (McpError initializeError) when (initializeError.Code == JsonRpcErrorCodes.MethodNotFound)
+            {
+                // 上游 1.8.0：拒绝 initialize 的服务器可能说的是无状态修订，改用 server/discover 发现能力。
+                try
+                {
+                    raw = await RequestInternalAsync(
+                        "server/discover",
+                        new JsonObject { ["protocolVersion"] = McpProtocolVersions.Stateless },
+                        McpRequestOptions.None, allowConnecting: true, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception discoverError)
+                {
+                    throw new McpInitializeRejectedError(
+                        $"MCP initialize and server/discover both failed: {initializeError.Message}; {discoverError.Message}");
+                }
+            }
             var result = McpProtocol.ValidateInitializeResult(
                 raw as JsonObject ?? throw new McpError(JsonRpcErrorCodes.InvalidRequest, "Invalid MCP initialize result"));
 
