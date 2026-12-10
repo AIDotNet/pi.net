@@ -92,6 +92,10 @@ public sealed record OpenAiCompletionsCompat
 /// </summary>
 public static class OpenAiCompletions
 {
+    /// <summary>上游 1.6.1：把 OpenRouter 的 native_finish_reason 并入 rawStopReason。</summary>
+    internal static string FormatRawStopReason(string finishReason, string? nativeFinishReason)
+        => string.IsNullOrEmpty(nativeFinishReason) ? finishReason : $"{finishReason}.{nativeFinishReason}";
+
     private const string DefaultBaseUrl = "https://api.openai.com/v1";
 
     private static readonly string[] ReasoningFields = ["reasoning", "reasoning_content", "reasoning_text"];
@@ -1900,7 +1904,10 @@ public static class OpenAiCompletions
 
                     if (choice.Str("finish_reason") is { Length: > 0 } finishReason)
                     {
-                        output.RawStopReason = finishReason;
+                        // 上游 1.6.1：OpenRouter 在 native_finish_reason 里带上上游 provider 自己的结束原因；
+                        // rawStopReason 同时记录两者（如 stop.MALFORMED_RESPONSE），便于重试判定与诊断。
+                        var nativeFinishReason = choice.Str("native_finish_reason");
+                        output.RawStopReason = FormatRawStopReason(finishReason, nativeFinishReason);
                         var mapped = MapStopReasonDetailed(finishReason);
                         output.StopReason = mapped.StopReason;
                         if (mapped.ErrorMessage is not null)

@@ -256,7 +256,9 @@ public static partial class TerminalImage
         // screen does not forward OSC 8 hyperlinks, so keep them off there.
         if (term.StartsWith("screen", StringComparison.Ordinal))
         {
-            return new TerminalCapabilities(ImageProtocol.None, hasTrueColorHint, false);
+            // 上游 1.8.0 #10618：screen 丢弃 24 位色；只有 PI_TRUE_COLOR=1 或 terminal.trueColor 显式开启才用真彩。
+            var screenTrueColor = Env("PI_TRUE_COLOR") is "1" or "true" || term.EndsWith("-direct", StringComparison.Ordinal);
+            return new TerminalCapabilities(ImageProtocol.None, hasTrueColorHint && screenTrueColor, false);
         }
 
         // Herdr forwards OSC 8 hyperlinks and supports the Kitty graphics protocol. Check it before
@@ -475,7 +477,8 @@ public static partial class TerminalImage
     /// <summary>
     /// 生成 Kitty 图形协议的随机图像 id，避免不同模块实例（主程序 / 扩展）之间冲突。
     /// </summary>
-    public static long AllocateImageId() => Random.Shared.NextInt64(1, 0xfffffffeL + 1);
+    /// <summary>上游 1.7.0 #12548：Konsole 要求图片 ID 落在有符号 32 位整数内。</summary>
+    public static long AllocateImageId() => Random.Shared.NextInt64(1, (long)int.MaxValue + 1);
     // ------------------------------------------------------------------
     // Encoders
     // ------------------------------------------------------------------

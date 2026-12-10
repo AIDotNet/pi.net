@@ -691,6 +691,11 @@ public class TerminalImageCapabilityTests
 
         using (new EnvScope(("TERM", "screen-256color"), ("COLORTERM", "truecolor")))
         {
+            // 上游 1.8.0 #10618：screen 丢弃 24 位色，继承的 COLORTERM 不再开启真彩。
+            Assert.False(TerminalImage.DetectCapabilities(() => true).TrueColor);
+        }
+        using (new EnvScope(("TERM", "screen-256color"), ("COLORTERM", "truecolor"), ("PI_TRUE_COLOR", "1")))
+        {
             Assert.True(TerminalImage.DetectCapabilities(() => true).TrueColor);
         }
 
@@ -844,6 +849,24 @@ public class TerminalImageCapabilityTests
         {
             TerminalImage.SetCapabilityOverrides(new CapabilityOverrides());
             TerminalImage.ResetCapabilitiesCache();
+        }
+    }
+
+    /// <summary>上游 1.7.0/1.8.0：Kitty 图片 ID 限有符号 32 位；GNU screen 下继承的 COLORTERM 不再给真彩。</summary>
+    [Fact]
+    public void KittyImageIdsFitSignedInt32AndScreenIgnoresInheritedTruecolor()
+    {
+        for (var i = 0; i < 100; i++)
+            Assert.InRange(TerminalImage.AllocateImageId(), 1, int.MaxValue);
+
+        using var cleared = EnvScope.ClearTerminalEnvironment();
+        using (new EnvScope(("TERM", "screen-256color"), ("COLORTERM", "truecolor")))
+        {
+            Assert.False(TerminalImage.DetectCapabilities(() => true).TrueColor);
+        }
+        using (new EnvScope(("TERM", "screen-256color"), ("COLORTERM", "truecolor"), ("PI_TRUE_COLOR", "1")))
+        {
+            Assert.True(TerminalImage.DetectCapabilities(() => true).TrueColor);
         }
     }
 }

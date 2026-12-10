@@ -16,7 +16,7 @@ public static class GoogleShared
 {
     /// <summary>Gemini 3 的离散思考档位（wire 值）。对应 TS <c>GoogleApiThinkingLevel</c>。</summary>
     public static readonly IReadOnlyList<string> GoogleApiThinkingLevels =
-        ["THINKING_LEVEL_UNSPECIFIED", "MINIMAL", "LOW", "MEDIUM", "HIGH"];
+        ["THINKING_LEVEL_UNSPECIFIED", "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"];
 
     /// <summary>
     /// 解析 pi 档位或模型专属 Google 映射为标准 Google 档位。对应 TS <c>resolveGoogleThinkingLevel</c>。
@@ -27,7 +27,7 @@ public static class GoogleShared
         var resolvedLevel = mapped is not null ? mapped.ToLowerInvariant() : level;
         return resolvedLevel switch
         {
-            "minimal" or "low" or "medium" or "high" => resolvedLevel,
+            "minimal" or "low" or "medium" or "high" or "xhigh" => resolvedLevel,
             _ => throw new InvalidOperationException(
                 $"Unsupported Google thinking level mapping for {model.Provider}/{model.Id}: {level} -> {mapped ?? "null"}"),
         };
@@ -55,6 +55,7 @@ public static class GoogleShared
         "low" => "LOW",
         "medium" => "MEDIUM",
         "high" => "HIGH",
+        "xhigh" => "XHIGH",
         _ => throw new ArgumentException($"unknown level: {level}"),
     };
 

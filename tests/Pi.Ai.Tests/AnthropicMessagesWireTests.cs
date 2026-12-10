@@ -269,6 +269,7 @@ public class AnthropicMessagesWireTests
     [Theory]
     [InlineData("$defs")]
     [InlineData("definitions")]
+    [InlineData("$schema")]
     public void NonStrictToolSchemaKeepsRootDefinitions(string key)
     {
         var schema = new Dictionary<string, object?>

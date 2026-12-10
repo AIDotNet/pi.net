@@ -103,16 +103,26 @@ internal abstract record CompactionCheckpoint
     {
         public required long Until { get; init; }
 
+        /// <summary>上游 1.9.0 ERNDL-1581：退避开始时刻；旧记录缺省为 Until。</summary>
+        public long FromAt { get; init; }
+
         public override JsonDict ToJson()
         {
-            var json = new Dictionary<string, object?>(base.ToJson()) { ["phase"] = "retry", ["until"] = Until };
+            var json = new Dictionary<string, object?>(base.ToJson())
+            {
+                ["phase"] = "retry", ["until"] = Until, ["from"] = FromAt,
+            };
             return json;
         }
 
         public new static RetryPhase FromJson(JsonDict json)
         {
             var request = Summarize.FromJson(json);
-            return From(request, Convert.ToInt64(json["until"]!));
+            var until = Convert.ToInt64(json["until"]!);
+            var phase = From(request, until);
+            return phase with { FromAt = json.TryGetValue("from", out var from) && from is not null
+                ? Convert.ToInt64(from)
+                : until };
         }
 
         internal static RetryPhase From(Summarize request, long until)
@@ -355,7 +365,8 @@ public static partial class Compaction
                 return new TaskState
                 {
                     Status = TaskStatus.Sleeping,
-                    Checkpoint = CompactionCheckpoint.RetryPhase.From(request, until).ToJson(),
+                    Checkpoint = (CompactionCheckpoint.RetryPhase.From(request, until)
+                        with { FromAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }).ToJson(),
                     Until = until,
                 };
             }
