@@ -1007,8 +1007,11 @@ public static class CodemodeExecute
                         .Where(pair => namespaceFilter is null
                             || (pair.Namespace is not null
                                 && IsNamespaceName(pair.Namespace, namespaceFilter)))
+                        // 上游 1.9.0：按 namespace 过滤时不把命名空间自身的 description/instructions
+                        // 计入排名——它们对该命名空间下每个工具都相同，会让一个词命中所有工具。
                         .Select(pair => ToolSearchApi.CreateToolSearchDocument(
-                            pair.Tool.Name, pair.Tool.Description, pair.Tool.Parameters, pair.Namespace))
+                            pair.Tool.Name, pair.Tool.Description, pair.Tool.Parameters,
+                            namespaceFilter is null ? pair.Namespace : null))
                         .ToList();
                     var matches = ranker.Rank(GetString(query)!, documents, limit);
                     return Task.FromResult<JsonNode?>(
