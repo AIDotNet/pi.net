@@ -437,6 +437,18 @@ public class McpExtensionTests
         Assert.Equal("", McpExtension.ServerSummary(Listing("a", null, null, "   ")));
     }
 
+    /// <summary>上游 1.9.0：mcpServerSummary() 跳过以冒号结尾的标题行，取下一行有意义内容。</summary>
+    [Fact]
+    public void ServerSummary_SkipsHeadingLinesEndingInColon()
+    {
+        Assert.Equal("Search documents", McpExtension.ServerSummary(
+            Listing("a", "Azure MCP server usage rules:\nSearch documents\nMore.")));
+        Assert.Equal("Search documents", McpExtension.ServerSummary(
+            Listing("a", "\n  Heading:  \nSearch documents")));
+        // 全是标题行时回退到第一行（TS `?? lines[0]`）。
+        Assert.Equal("Heading:", McpExtension.ServerSummary(Listing("a", "Heading:")));
+    }
+
     [Fact]
     public void ExposureHelpers_ReadTheConfigAndItsPerToolOverrides()
     {

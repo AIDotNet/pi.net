@@ -264,12 +264,18 @@ public static partial class McpExtension
         return max <= 1 ? "" : $"{text[..(max - 1)].TrimEnd()}…";
     }
 
-    /// <summary>First line of the configured description, or of the server instructions once connected.</summary>
+    /// <summary>
+    /// First meaningful line of the configured description, or of the server instructions once connected.
+    /// 上游 1.9.0：跳过以冒号结尾的标题行（如 "Azure MCP server usage rules:"），改用下一行；
+    /// 若全是这样的一行才回退到第一行。
+    /// </summary>
     internal static string ServerSummary(McpServerListing server)
     {
         var configured = server.Entry.Config.Description?.Trim();
         var text = string.IsNullOrEmpty(configured) ? server.Instructions ?? "" : configured;
-        return FirstLine(text).Trim();
+        var lines = text.Split('\n').Select(line => line.Trim()).ToList();
+        return lines.FirstOrDefault(line => line.Length > 0 && !line.EndsWith(':'))
+            ?? lines.FirstOrDefault() ?? "";
     }
 
     /// <summary>

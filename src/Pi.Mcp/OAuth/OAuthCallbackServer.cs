@@ -189,10 +189,37 @@ public sealed class OAuthCallbackServer : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 上游 1.9.0：任何本地进程都可能发来 URL 解析器拒绝的 request target；解析失败必须回 400，
+    /// 而不是从回调服务器的请求处理器里抛出去。
+    /// </summary>
+    public static bool TryResolveCallbackUrl(string? rawUrl, string redirectUrl, out Uri url)
+    {
+        if (string.IsNullOrEmpty(rawUrl)) { url = null!; return false; }
+        if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var absolute))
+        {
+            url = absolute;
+            return true;
+        }
+        // 相对 request target 必须以 / 开头；否则任意乱码都会被 Uri 当作相对路径接受。
+        if (rawUrl[0] == '/'
+            && Uri.TryCreate(redirectUrl, UriKind.Absolute, out var redirect)
+            && Uri.TryCreate(redirect, rawUrl, out var relative))
+        {
+            url = relative;
+            return true;
+        }
+        url = null!;
+        return false;
+    }
+
     private void Handle(HttpListenerContext context)
     {
-        var rawUrl = context.Request.Url ?? new Uri(RedirectUrl);
-        var url = new Uri(rawUrl.ToString());
+        if (!TryResolveCallbackUrl(context.Request.RawUrl, RedirectUrl, out var url))
+        {
+            Reply(context.Response, 400, OAuthCallbackPage.Failure("Bad request"));
+            return;
+        }
         if (!_paths.Contains(url.AbsolutePath))
         {
             Reply(context.Response, 404, OAuthCallbackPage.Failure("Not found"));

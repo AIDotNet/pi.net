@@ -384,7 +384,9 @@ public static class CodemodePrelude
 		run(fn) {
 			let promise;
 			try {
-				promise = fn(toolsProxy, console);
+				// 上游 #11878：tools/console 已是全局名，不再作为隐藏参数传入；否则脚本里的
+		// `const tools = ...` 会因「重定义参数名」在求值前就 SyntaxError。
+		promise = fn();
 			} catch (error) {
 				done(false, describeError(error));
 				return;

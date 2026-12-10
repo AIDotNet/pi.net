@@ -137,7 +137,8 @@ public sealed class JintCodemodeEngine : ICodemodeJsEngine
                 try
                 {
                     // 前缀与脚本共享首行，报错行号与手写脚本一致（同 TS worker）。
-                    script = engine.Evaluate($"(async (tools, console) => {{{this.data.Code}\n}})", ScriptFile);
+                    // 上游 #11878：不把 tools/console 作为函数参数，脚本可用 `const tools = ...` 等局部声明遮蔽全局。
+                    script = engine.Evaluate($"(async () => {{{this.data.Code}\n}})", ScriptFile);
                 }
                 catch (JavaScriptException error)
                 {

@@ -421,8 +421,10 @@ public sealed class McpClient
         {
             case JsonRpcMessage.SuccessResponse success:
             {
+                // 上游 #12205：部分服务器把客户端的整数 id 以字符串回显（"1" for 1）。
+                var id = JsonRpcId.NormalizeOwnRequestId(success.Id);
                 PendingRequest? pending;
-                lock (_lock) _pending.TryGetValue(success.Id, out pending);
+                lock (_lock) _pending.TryGetValue(id, out pending);
                 if (pending is null)
                 {
                     EmitError(new InvalidOperationException(
@@ -430,15 +432,17 @@ public sealed class McpClient
                     break;
                 }
 
-                RemovePending(success.Id, pending);
+                RemovePending(id, pending);
                 pending.Completion.TrySetResult(success.Result);
                 break;
             }
 
             case JsonRpcMessage.ErrorResponse error:
             {
+                // 同上：错误响应也按归一化后的 id 匹配。
+                var id = JsonRpcId.NormalizeOwnRequestId(error.Id);
                 PendingRequest? pending;
-                lock (_lock) _pending.TryGetValue(error.Id, out pending);
+                lock (_lock) _pending.TryGetValue(id, out pending);
                 if (pending is null)
                 {
                     EmitError(new InvalidOperationException(
@@ -446,7 +450,7 @@ public sealed class McpClient
                     break;
                 }
 
-                RemovePending(error.Id, pending);
+                RemovePending(id, pending);
                 pending.Completion.TrySetException(
                     new McpError(error.Error.Code, error.Error.Message, error.Error.Data));
                 break;
@@ -523,7 +527,8 @@ public sealed class McpClient
         PendingRequest? pending;
         lock (_lock)
         {
-            if (!_progressRequests.TryGetValue(token, out var requestId)
+            // progressToken 复用请求 id，服务器可能以字符串回显；同样归一化。
+            if (!_progressRequests.TryGetValue(JsonRpcId.NormalizeOwnRequestId(token), out var requestId)
                 || !_pending.TryGetValue(requestId, out pending))
             {
                 return;

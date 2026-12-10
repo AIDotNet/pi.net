@@ -87,10 +87,27 @@ public class Input : IComponent, IFocusable
 
     public string GetValue() => _value;
 
-    public void SetValue(string value)
+    /// <summary>
+    /// 仅用于回放上游 1.8.0 之前录制的差分语料：保留旧 setValue 的「光标 clamp 到新长度、
+    /// 不动撤销栈」语义，避免把 1.8.0 的新行为倒灌进历史向量。
+    /// </summary>
+    internal void SetValueForCorpus(string value)
     {
         _value = value;
         _cursor = Math.Min(_cursor, value.Length);
+    }
+
+    /// <summary>
+    /// 程序化设置输入框内容。上游 1.8.0 #12676 / #12677：光标移到新值末尾（旧实现把旧光标 clamp 到新
+    /// 长度，预填内容时新输入的字符会跑到预填文本前面），并像 Editor.setText() 一样成为一次可撤销操作、
+    /// 结束当前 typing/kill/yank 序列（否则 undo 会跳过被清空的值，下一次 kill/yank 混入旧文本）。
+    /// </summary>
+    public void SetValue(string value)
+    {
+        if (_value != value) PushUndo();
+        _lastAction = LastAction.None;
+        _value = value;
+        _cursor = value.Length;
     }
 
     public void HandleInput(string data)

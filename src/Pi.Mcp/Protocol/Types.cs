@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Pi.Mcp.Protocol;
 
@@ -16,6 +17,28 @@ public static class McpProtocolVersions
     ];
 
     public static bool IsSupported(string version) => Supported.Contains(version);
+}
+
+/// <summary>
+/// MCP 工具 input schema 的可声明性检查（上游 1.9.0）：属性名必须是 LLM 工具 API 接受的形式。
+/// Anthropic 会因 <c>$vectorSearch</c> / <c>StartTime&lt;</c> 之类的属性名拒绝整个请求；这种工具只能从
+/// codemode 调用。对应 TS <c>isMcpInputSchemaDeclarable()</c>（<c>packages/mcp/src/input-schema.ts</c>）。
+/// </summary>
+public static partial class McpInputSchema
+{
+    [GeneratedRegex(@"^[a-zA-Z0-9_.-]{1,64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex PropertyNamePattern();
+
+    public static bool IsDeclarable(JsonObject schema)
+    {
+        if (schema.TryGetPropertyValue("properties", out var properties) && properties is JsonObject map)
+        {
+            foreach (var (name, _) in map)
+                if (!PropertyNamePattern().IsMatch(name))
+                    return false;
+        }
+        return true;
+    }
 }
 
 /// <summary>客户端/服务器实现信息。对应 TS <c>Implementation</c>。</summary>

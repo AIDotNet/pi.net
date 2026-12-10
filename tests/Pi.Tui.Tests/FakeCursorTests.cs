@@ -41,6 +41,7 @@ public class FakeCursorTests
         var tui = new TuiMainScreen(terminal);
         var input = new Input();
         input.SetValue("abc");
+        input.Cursor = 0; // 1.8.0 的 setValue 把光标移到末尾；这两条用例检查的是起始光标渲染。
         tui.AddChild(input);
         tui.SetFocus(input);
         tui.RenderNow();
@@ -63,6 +64,7 @@ public class FakeCursorTests
         var tui = new TuiMainScreen(terminal, showHardwareCursor: true);
         var input = new Input();
         input.SetValue("abc");
+        input.Cursor = 0; // 1.8.0 的 setValue 把光标移到末尾；这两条用例检查的是起始光标渲染。
         tui.AddChild(input);
         tui.RenderNow();
 

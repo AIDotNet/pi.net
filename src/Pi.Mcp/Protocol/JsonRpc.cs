@@ -30,6 +30,28 @@ public readonly record struct JsonRpcId(object? Value)
 
     public override string ToString() => Value?.ToString() ?? "null";
 
+    /// <summary>
+    /// 把服务器回显的「数字写成字符串」请求 id（如 <c>"1"</c> 对应 <c>1</c>）归一成整数，
+    /// 其它 id 原样返回。对应上游 <c>normalizeOwnRequestId()</c>（#12205 / #12430）：
+    /// 客户端只创建整数 id，因此归一化不会把响应误配给别的请求；服务器发起的请求 id 不经此方法，
+    /// 回复仍按原样回显。
+    /// </summary>
+    public static JsonRpcId NormalizeOwnRequestId(JsonRpcId id) => id.Value switch
+    {
+        string text when IsCanonicalDecimal(text) && long.TryParse(text, out var number) => FromNumber(number),
+        _ => id,
+    };
+
+    private static bool IsCanonicalDecimal(string text)
+    {
+        if (text.Length == 0) return false;
+        if (text == "0") return true;
+        if (text[0] is < '1' or > '9') return false;
+        foreach (var c in text)
+            if (c is < '0' or > '9') return false;
+        return true;
+    }
+
     /// <summary>从 JSON 节点解析 id（string 或有限 number）。</summary>
     public static bool TryParse(JsonNode? node, out JsonRpcId id)
     {

@@ -3,9 +3,25 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
-## [Unreleased]
+## [Unreleased]（v1.9.0 全量迁移进行中；逐条台账见 `docs/v1.9.0-disposition.md`。）
 
-（暂无。）
+已确认上游 `v1.9.0`（`1a6ac0bd5`，2026-12-09）是当前最新正式版本（`git ls-remote --tags origin` 核对，
+其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 9 条。
+
+- **MCP 字符串请求 id 归一化**（上游 #12205 / #12430）：服务器把客户端的整数 id 以字符串回显时，
+  `JsonRpcId.NormalizeOwnRequestId` 把规范十进制字符串映射回整数，响应与 progressToken 都能匹配；
+  端口的 StreamableHttpTransport 无上游的 resume-GET 分支，该侧改动不适用。新增 10 条用例。
+- **codemode 局部 `tools` / `console` 声明**（上游 #11878）：前奏不再把两者作为隐藏函数参数，
+  脚本可用 `const tools = ...` 遮蔽全局；新增 4 条跨 const/let 的用例。
+- **`Input.setValue()` 光标/撤销语义**（上游 #12676 / #12677）：光标移到新值末尾，并成为可撤销操作、
+  结束当前 typing/kill/yank；旧差分语料通过仅测试用的 `SetValueForCorpus` 保持历史语义，23990 条 TUI 用例全绿。
+- **MCP 输入 schema 可声明性检查**（上游 1.9.0 `isMcpInputSchemaDeclarable`）：属性名不符合
+  `^[A-Za-z0-9_.-]{1,64}$` 的工具不能声明给模型（Anthropic 会拒绝整个请求）；新增 8 条用例。
+- **MCP 服务器摘要跳过标题行**（上游 1.9.0 `mcpServerSummary`）：以冒号结尾的标题行被跳过、取下一行；
+  新增 3 条用例。
+- **`fuzzyFilter` 的 `getPenalty`**（上游 1.9.0 #12926）：可选惩罚加到匹配分上，在相近匹配中降权但不隐藏。
+- **OAuth 回调服务器的非法 request target**（上游 1.9.0）：`TryResolveCallbackUrl` 对无法解析的
+  目标回 400，不再从请求处理器里抛异常；新增 2 条用例。
 
 ## [1.6.0] - 2026-11-20
 

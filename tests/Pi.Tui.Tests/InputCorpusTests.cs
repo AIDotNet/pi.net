@@ -225,7 +225,8 @@ public class InputCorpusTests
                     AttachHandlers(input);
                     break;
                 case "set":
-                    input.SetValue(op.Value);
+                    // 语料录制于 1.8.0 之前，回放旧 setValue 语义（见 Input.SetValueForCorpus）。
+                    input.SetValueForCorpus(op.Value);
                     break;
                 default:
                     Assert.Equal("in", op.Op);
@@ -287,7 +288,7 @@ public class InputCorpusTests
         var entry = Data.Value.Mouse[index];
 
         var input = new Input();
-        input.SetValue(Data.Value.MouseValues[entry.V]);
+        input.SetValueForCorpus(Data.Value.MouseValues[entry.V]);
         if (entry.C is { } cursor)
         {
             input.Cursor = cursor;

@@ -258,6 +258,50 @@ public class JintEngineTests
         await sandbox.CloseAsync();
     }
 
+    /// <summary>
+    /// 上游 #11878：脚本用 const/let 声明 tools 或 console 时不再因「重定义参数名」在求值前 SyntaxError；
+    /// 局部声明遮蔽全局，globalThis.* 仍可访问原全局。
+    /// </summary>
+    [Theory]
+    [InlineData("const", "tools")]
+    [InlineData("let", "tools")]
+    [InlineData("const", "console")]
+    [InlineData("let", "console")]
+    public async Task AllowsLocalToolsAndConsoleDeclarations(string declaration, string name)
+    {
+        var sandbox = Sandbox(new CodemodeSandboxOptions
+        {
+            Tools =
+            [
+                new CodemodeTool
+                {
+                    Name = "echo",
+                    Execute = (args, _) => Task.FromResult<JsonNode?>(new JsonObject
+                    {
+                        ["value"] = args?["value"]?.DeepClone(),
+                    }),
+                },
+            ],
+        });
+
+        var result = await sandbox.ExecuteAsync($$"""
+            {{declaration}} {{name}} = await globalThis.tools.echo({ value: "local" });
+            text({{name}}.value);
+            globalThis.console.log("global");
+            return (await globalThis.tools.echo({ value: "global" })).value;
+            """);
+
+        var success = Assert.IsType<CodemodeResult.Success>(result);
+        Assert.Equal("global", success.Value?.GetValue<string>());
+        Assert.Equal(2, success.Output.Count);
+        Assert.Equal("local", Assert.IsType<CodemodeOutputItem.Text>(success.Output[0]).Value);
+        var console = Assert.IsType<CodemodeOutputItem.Text>(success.Output[1]);
+        Assert.Equal("global", console.Value);
+        Assert.True(console.Console);
+        Assert.Equal(2, success.Calls.Count);
+        await sandbox.CloseAsync();
+    }
+
     /// <summary>上游 1.5.1 #11901 / #11945：JSON.stringify 会把 NaN/Infinity 变成 null，format 必须直接 String()。</summary>
     [Fact]
     public async Task PrintsNonFiniteNumbersAsNumbersInConsoleOutput()

@@ -257,5 +257,20 @@ public class FuzzyTests
         Assert.Equal(new[] { items[3], items[0], items[1], items[2] }, result);
     }
 
+    /// <summary>上游 1.9.0 #12926：getPenalty 在相近匹配中降权但不隐藏；更好的匹配仍能盖过更差的 rank。</summary>
+    [Fact]
+    public void GetPenaltyDemotesSimilarMatchesWithoutHidingThem()
+    {
+        var items = new[] { "gpt", "gpt-6", "gpt-6-astra" };
+
+        var without = Fuzzy.Filter(items, "gpt", x => x);
+        var withPenalty = Fuzzy.Filter(items, "gpt", x => x, item => item.Length * 10);
+
+        Assert.Equal(3, withPenalty.Count);
+        Assert.Equal("gpt", withPenalty[0]);
+        Assert.Equal("gpt-6-astra", withPenalty[^1]);
+        Assert.Equal(without[0], withPenalty[0]);
+    }
+
     private sealed record ModelItem(string Name, int Id);
 }

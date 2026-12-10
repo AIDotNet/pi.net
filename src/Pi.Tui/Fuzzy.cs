@@ -155,8 +155,13 @@ public static partial class Fuzzy
         return new FuzzyMatch(true, swapped.Score + 5);
     }
 
-    /// <summary>Filter and sort items by fuzzy match quality (best matches first).</summary>
-    public static List<T> Filter<T>(IEnumerable<T> items, string query, Func<T, string> getText)
+    /// <summary>
+    /// Filter and sort items by fuzzy match quality (best matches first).
+    /// 上游 1.9.0 #12926：可选 <paramref name="getPenalty"/> 加到每条的匹配分上（越小越好），
+    /// 在相近匹配中降权但不隐藏条目（用于模型的 rank）。
+    /// </summary>
+    public static List<T> Filter<T>(IEnumerable<T> items, string query, Func<T, string> getText,
+        Func<T, double>? getPenalty = null)
     {
         var itemList = items.ToList();
         var trimmed = JsString.Trim(query);
@@ -194,6 +199,7 @@ public static partial class Fuzzy
 
             if (allMatch)
             {
+                if (getPenalty is not null) totalScore += getPenalty(item);
                 results.Add((item, totalScore));
             }
         }
