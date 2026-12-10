@@ -205,7 +205,7 @@ public static partial class CodemodeToolApi
             "Globals:",
             "- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block. `image()` also saves the image to a temp file and the result names its path.",
             "- `store(key, value)` and `load(key)` keep JSON values across codemode calls.",
-            "- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find unlisted tools, such as MCP tools.",
+            "- `api(nameOrQuery)`, `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find unlisted tools, such as MCP tools.",
         };
         if (models)
         {
@@ -577,7 +577,7 @@ public static partial class CodemodeToolApi
 
     /// <summary>TS <c>createCodemodeToolDefinition(options)</c>.</summary>
     /// <summary>Script globals that list or look up tools and namespaces, which the script may then call by any name.</summary>
-    [System.Text.RegularExpressions.GeneratedRegex(@"\b(searchTools|describeNamespace|describeTool|ALL_TOOLS)\b")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(api|searchTools|describeNamespace|describeTool|ALL_TOOLS)\b")]
     private static partial System.Text.RegularExpressions.Regex DiscoveryGlobals();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\w+")]

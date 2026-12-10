@@ -1015,6 +1015,73 @@ public static class CodemodeExecute
                         new JsonArray([.. matches.Select(match => (JsonNode?)Entry(match.Name))]));
                 },
             },
+            // 上游 1.9.0：api() 是脚本查找命名空间/工具的主入口，按名称、命名空间成员或搜索查询返回紧凑签名。
+            new CodemodeTool
+            {
+                Name = "api",
+                Spread = true,
+                Execute = (args, _) =>
+                {
+                    var pair = ArgsAsArray(args);
+                    var queryNode = pair.Count > 0 ? pair[0] : null;
+                    var searchOptions = pair.Count > 1 ? pair[1] as JsonObject : null;
+                    var text = GetString(queryNode);
+                    if (text is null && queryNode is JsonObject queryObject)
+                    {
+                        text = GetString(queryObject["query"]);
+                        searchOptions ??= queryObject;
+                    }
+                    if (text is null)
+                        throw new InvalidOperationException("api() expects a name or { query, namespace? }");
+
+                    var matchingTools = tools.Where(tool =>
+                        tool.Name == text
+                        || CodemodeIdentifiers.ToCodemodeIdentifier(tool.Name) == text
+                        || string.Equals(tool.Name, text, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (matchingTools.Count > 0)
+                    {
+                        var result = new JsonArray();
+                        foreach (var tool in matchingTools)
+                            if (samples.TryGetValue(tool.Name, out var sample)) result.Add(JsonValue.Create(sample));
+                        return Task.FromResult<JsonNode?>(result);
+                    }
+
+                    var namespaceTools = tools.Where(tool =>
+                    {
+                        var ns = options.GetToolNamespace?.Invoke(tool.Name);
+                        return ns is not null && IsNamespaceName(ns, text);
+                    }).ToList();
+                    if (namespaceTools.Count > 0)
+                    {
+                        var result = new JsonObject { ["namespace"] = text };
+                        var members = new JsonArray();
+                        foreach (var tool in namespaceTools)
+                        {
+                            if (samples.TryGetValue(tool.Name, out var sample))
+                                members.Add(JsonValue.Create(sample));
+                        }
+                        result["tools"] = members;
+                        return Task.FromResult<JsonNode?>(result);
+                    }
+
+                    // 兜底搜索：复用 searchTools 的 BM25 排名，按可选 namespace 过滤。
+                    var namespaceFilter = searchOptions is not null ? GetString(searchOptions["namespace"]) : null;
+                    var pool = tools.Where(tool =>
+                    {
+                        if (namespaceFilter is null) return true;
+                        var ns = options.GetToolNamespace?.Invoke(tool.Name);
+                        return ns is not null && IsNamespaceName(ns, namespaceFilter);
+                    });
+                    var documents = pool
+                        .Select(tool => (Tool: tool, Namespace: options.GetToolNamespace?.Invoke(tool.Name)))
+                        .Select(pair => ToolSearchApi.CreateToolSearchDocument(
+                            pair.Tool.Name, pair.Tool.Description, pair.Tool.Parameters, pair.Namespace))
+                        .ToList();
+                    var matches = ranker.Rank(text, documents, 20);
+                    return Task.FromResult<JsonNode?>(
+                        new JsonArray([.. matches.Select(match => (JsonNode?)Entry(match.Name))]));
+                },
+            },
             new CodemodeTool
             {
                 Name = "describeTool",
