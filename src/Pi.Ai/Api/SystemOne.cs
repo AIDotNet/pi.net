@@ -208,6 +208,7 @@ public static class SystemOne
             output = output with
             {
                 Usage = usage,
+                ResponseId = result.Str("response_id") ?? result.Str("id"),
                 Answers = ParseAnswers(transport.Label, result["answers"], context),
             };
             return output;

@@ -166,3 +166,37 @@ public static class PiDecision
         System.Net.Http.HttpClient? httpClient = null, CancellationToken cancellationToken = default)
         => SystemOne.ClassifyAsync(Transport, model, context, options, httpClient, cancellationToken);
 }
+
+/// <summary>
+/// 上游 1.7.0：pi-image —— 图片模型的通用协议（<c>POST &lt;baseUrl&gt;/image</c>），
+/// 与 pi-messages/pi-decision 同构。对应 TS <c>api/pi-image.ts</c>。
+/// </summary>
+public static class PiImage
+{
+    public const string ApiName = "pi-image";
+
+    public static readonly SystemOneTransport Transport = new()
+    {
+        Api = ApiName,
+        Label = "pi-image",
+        DetectCompat = model => new SystemOneCompat
+        {
+            ImageInput = SystemOneImageInput.StateImageUrls,
+            SendImageOptInHeader = false,
+        },
+        Url = model => new Uri($"{model.BaseUrl.TrimEnd('/')}/image"),
+        Payload = (model, request) =>
+        {
+            var payload = new JsonObject { ["model"] = model.Id };
+            foreach (var (key, value) in request.ToJsonObject()) payload[key] = value?.DeepClone();
+            return payload;
+        },
+        Output = body => body
+            ?? throw new InvalidOperationException("pi-image returned an unexpected response"),
+    };
+
+    public static Task<ClassifierResult> ClassifyAsync(
+        ModelSpec model, ClassifierContext context, ClassifierOptions? options,
+        System.Net.Http.HttpClient? httpClient = null, CancellationToken cancellationToken = default)
+        => SystemOne.ClassifyAsync(Transport, model, context, options, httpClient, cancellationToken);
+}

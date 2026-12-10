@@ -123,6 +123,9 @@ public sealed record ClassifierResult
     public IReadOnlyDictionary<string, ClassifierAnswer> Answers { get; init; }
         = new Dictionary<string, ClassifierAnswer>();
 
+    /// <summary>上游 1.6.1：provider 上报的生成/请求 id（如 System One 的 generation id）。</summary>
+    public string? ResponseId { get; init; }
+
     /// <summary>token 用量与服务报价下的成本（服务报告 token 时才有）。</summary>
     public Usage? Usage { get; init; }
 

@@ -171,6 +171,14 @@ public static class ApiRegistry
             StreamSimple = (_, _, _, _, _) => throw new NotSupportedException(
                 "cloudflare-workers-ai-system-one is a classifier API without chat streaming"),
         });
+        yield return ("pi-image", new ApiProvider
+        {
+            Api = "pi-image",
+            Stream = (_, _, _, _, _) => throw new NotSupportedException(
+                "pi-image is an image API without chat streaming"),
+            StreamSimple = (_, _, _, _, _) => throw new NotSupportedException(
+                "pi-image is an image API without chat streaming"),
+        });
         yield return ("pi-decision", new ApiProvider
         {
             Api = "pi-decision",
