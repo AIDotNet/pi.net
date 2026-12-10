@@ -1726,10 +1726,21 @@ public static class AnthropicMessages
         };
     }
 
-    private static string MapThinkingLevelToEffort(ModelSpec model, string? level)
+    internal static string MapThinkingLevelToEffort(ModelSpec model, string? level)
     {
         var mapped = level is null ? null : model.ThinkingLevelMap?[level];
         if (mapped is not null) return mapped;
+        // 上游 1.6.1 #12429：这些模型不支持 thinking off，选 off 时改用其最低受支持档位，
+        // 否则 API 返回 HTTP 400。
+        if (level == "off")
+        {
+            foreach (var candidate in new[] { "minimal", "low", "medium", "high" })
+            {
+                var fallback = model.ThinkingLevelMap?[candidate];
+                if (fallback is not null) return fallback;
+            }
+            return "low";
+        }
         return level switch
         {
             "minimal" or "low" => "low",

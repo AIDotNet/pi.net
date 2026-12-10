@@ -57,7 +57,7 @@ public class ModelCatalogTests
         // 未发布批：GPT-6.2 Astra/Sol 在 openai/azure/openai-codex 各 2 条（+6）、
         // Qwen Token Plan Team 去掉 2 个 deprecated（-4）并补 qwen4-max-preview（+2）、
         // Individual 补 deepseek-v4.1-flash/1017 与 qwen4-max-preview（+6）→ 1740。
-        Assert.Equal(1735, total);
+        Assert.Equal(1748, total);
     }
 
     /// <summary>
@@ -367,6 +367,20 @@ public class ModelCatalogTests
         Assert.NotNull(All.GetBuiltinModel("cloudflare-workers-ai", "@cf/zai-org/glm-5.3"));
         Assert.NotNull(All.GetBuiltinModel("cloudflare-ai-gateway", "workers-ai/@cf/zai-org/glm-5.3"));
         Assert.NotNull(All.GetBuiltinModel("ant-ling", "Ling-3.1-flash"));
+    }
+
+    /// <summary>上游 1.6.1 / 1.8.0：各 provider 的决策模型进入静态目录。</summary>
+    [Fact]
+    public void DecisionModelsAreCatalogued()
+    {
+        Assert.NotNull(All.GetBuiltinClassifierModel("github-copilot", "gpt-6-luna-decisions"));
+        foreach (var id in new[] { "jev-1.14", "gemini-decision-1", "gpt-6-luna-decision" })
+        {
+            Assert.NotNull(All.GetBuiltinClassifierModel("opencode", id));
+            Assert.NotNull(All.GetBuiltinClassifierModel("opencode-go", id));
+        }
+        foreach (var id in new[] { "bison-1", "groundhog-1", "elephant-1", "mammoth-1", "joey-1" })
+            Assert.NotNull(All.GetBuiltinClassifierModel("baseten", id));
     }
 
     /// <summary>上游 1.9.0 #12926：可选 rank/label 解析进强类型模型，并原样回写线格式；缺省不改变既有行为。</summary>
