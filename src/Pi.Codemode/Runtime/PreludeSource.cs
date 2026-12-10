@@ -72,8 +72,17 @@ public static class CodemodePrelude
 
 	// QuickJS stacks list frames only. Prefix "Name: message" like V8 so the
 	// text reads the same as a Node error, and drop this prelude's frames.
+	// 上游 1.9.0：脚本声明同名全局（const api = await api(...)）时 Jint/QuickJS 只说
+	// "X is not initialized"；补一句提示用户改名。
+	function messageOf(error) {
+		const message = String(error.message);
+		const name = error.name === "ReferenceError" ? /^(\S+) is not initialized$/.exec(message)?.[1] : undefined;
+		return name !== undefined && name in globalThis
+			? message + ": the script declares its own " + name + ", which hides the global " + name + "; name the variable differently"
+			: message;
+	}
 	function errorText(error) {
-		const head = error.message ? error.name + ": " + error.message : String(error.name);
+		const head = error.message ? error.name + ": " + messageOf(error) : String(error.name);
 		const frames =
 			typeof error.stack === "string"
 				? error.stack.split("\n").filter((line) => line.trim() && !line.includes("codemode-prelude.js"))
