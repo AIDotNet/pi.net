@@ -197,4 +197,25 @@ public class SshTests
             () => Ssh.DeployDaemonAsync(target, remote, directory.File("missing-daemon")));
         Assert.Contains("No pi-env daemon for linux-x64", error.Message, StringComparison.Ordinal);
     }
+
+    /// <summary>上游 1.9.0：IdentityAgent 只允许公钥认证，ControlPath 复用应用持有的 master 连接。</summary>
+    [Fact]
+    public void Arguments_HonorIdentityAgentAndControlPath()
+    {
+        using var directory = new TempDir();
+        var knownHosts = directory.File("known_hosts");
+        var args = Ssh.SshArguments(new SshTarget
+        {
+            Host = "gpu-box",
+            KnownHostsFile = knownHosts,
+            HostKeyAlias = "alias",
+            IdentityAgent = directory.File("agent.sock"),
+            ControlPath = directory.File("master.sock"),
+        });
+        Assert.Contains("PreferredAuthentications=publickey", args);
+        Assert.Contains("GSSAPIAuthentication=no", args);
+        Assert.Contains(args, argument => argument.StartsWith("ControlPath=", StringComparison.Ordinal)
+            && !argument.Contains("none", StringComparison.Ordinal));
+        Assert.DoesNotContain("ControlPath=none", args);
+    }
 }

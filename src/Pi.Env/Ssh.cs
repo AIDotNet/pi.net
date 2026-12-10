@@ -37,6 +37,12 @@ public record SshTarget
 
     public string? IdentityFile { get; init; }
 
+    /// <summary>上游 1.9.0：只从该 ssh-agent socket 取密钥（IdentityAgent）。</summary>
+    public string? IdentityAgent { get; init; }
+
+    /// <summary>上游 1.9.0：复用应用持有的 master 连接 socket（ControlMaster=no 但不禁用 ControlPath）。</summary>
+    public string? ControlPath { get; init; }
+
     /// <summary>本应用信任的主机密钥文件；<see cref="Ssh.AcceptHostKeyAsync"/> 往里添加。</summary>
     public required string KnownHostsFile { get; init; }
 
@@ -169,7 +175,9 @@ public static class Ssh
         Option("ForwardAgent=no");
         Option("ForwardX11=no");
         Option("ControlMaster=no");
-        Option("ControlPath=none");
+        Option(target.ControlPath is { } controlPath
+            ? $"ControlPath={ConfigPath("control path", controlPath)}"
+            : "ControlPath=none");
         Option("RemoteCommand=none");
         Option("PermitLocalCommand=no");
         Option("SendEnv=-*");
@@ -195,6 +203,17 @@ public static class Ssh
         {
             Option($"IdentityFile={ConfigPath("identity file", identityFile)}");
             Option("IdentitiesOnly=yes");
+        }
+        if (target.IdentityAgent is { } identityAgent)
+        {
+            // 有 identityAgent 时只走公钥认证，不尝试 GSSAPI/hostbased/PKCS11/keyboard 等。
+            Option($"IdentityAgent={ConfigPath("identity agent", identityAgent)}");
+            Option("IdentitiesOnly=yes");
+            Option("PubkeyAuthentication=yes");
+            Option("PreferredAuthentications=publickey");
+            Option("GSSAPIAuthentication=no");
+            Option("HostbasedAuthentication=no");
+            Option("KbdInteractiveAuthentication=no");
         }
 
         arguments.Add("--");
