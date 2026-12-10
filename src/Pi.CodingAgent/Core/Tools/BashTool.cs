@@ -241,14 +241,21 @@ public static class BashTool
             }
 
             var commandFromStdin = shellConfig.CommandTransport == "stdin";
-            var args = commandFromStdin
+            var commandFromEnv = shellConfig.CommandTransport == "env";
+            var args = commandFromStdin || commandFromEnv
                 ? shellConfig.Args
                 : (IReadOnlyList<string>)[.. shellConfig.Args, command];
+            var childEnv = commandFromEnv
+                ? new Dictionary<string, string?>(options.Env ?? Shell.GetShellEnv())
+                {
+                    [Shell.ShellCommandEnvVar] = command,
+                }
+                : options.Env ?? Shell.GetShellEnv();
             var child = ChildProcess.SpawnProcess(shellConfig.Shell, args, new SpawnOptions
             {
                 Cwd = cwd,
                 Detached = !NodePath.IsWindows,
-                Env = options.Env ?? Shell.GetShellEnv(),
+                Env = childEnv,
                 Stdio =
                 [
                     commandFromStdin ? StdioMode.Pipe : StdioMode.Ignore,

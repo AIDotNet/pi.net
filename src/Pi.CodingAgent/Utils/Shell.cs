@@ -14,6 +14,13 @@ public sealed record ShellConfig(string Shell, IReadOnlyList<string> Args, strin
 /// <summary>Port of <c>utils/shell.ts</c>: shell discovery, a sanitised environment, and process-tree kills.</summary>
 public static partial class Shell
 {
+    /// <summary>上游 1.8.0：commandTransport=env 时承载命令的环境变量名。</summary>
+    public const string ShellCommandEnvVar = "PI_BASH_COMMAND";
+
+    /// <summary>Windows bash 用 eval 读取环境变量中的命令，先 unset 再展开，避免子进程继承。</summary>
+    internal const string WindowsEnvCommandRunner =
+        ": \"${PI_BASH_COMMAND?pi: the command was not passed in PI_BASH_COMMAND}\"; "
+        + "eval -- \"unset PI_BASH_COMMAND; $PI_BASH_COMMAND\"";
     /// <summary>PowerShell arguments used by the <c>powershell</c> tool.</summary>
     public static readonly IReadOnlyList<string> PowerShellArgs = Config.PowerShellArgs;
 
@@ -65,10 +72,22 @@ public static partial class Shell
     [GeneratedRegex(@"^[a-z]:[\\/]", RegexOptions.IgnoreCase)]
     private static partial Regex DriveQualifiedRegex();
 
-    private static ShellConfig GetBashShellConfig(string shell) =>
-        IsLegacyWslBashPath(shell)
-            ? new ShellConfig(shell, ["-s"], "stdin")
-            : new ShellConfig(shell, ["-c"]);
+    /// <summary>Windows 上的 Git Bash / MSYS2 / Cygwin 为 bash.exe（WindowsApps 下的 WSL 启动器除外）。</summary>
+    internal static bool IsWindowsBashPath(string path)
+    {
+        if (!NodePath.IsWindows) return false;
+        var segments = path.Replace('/', '\\').ToLowerInvariant().Split('\\');
+        var name = segments[^1];
+        return (name == "bash.exe" || name == "bash") && !segments.Contains("windowsapps");
+    }
+
+    private static ShellConfig GetBashShellConfig(string shell)
+    {
+        if (IsLegacyWslBashPath(shell)) return new ShellConfig(shell, ["-s"], "stdin");
+        if (IsWindowsBashPath(shell))
+            return new ShellConfig(shell, ["-c", WindowsEnvCommandRunner], "env");
+        return new ShellConfig(shell, ["-c"]);
+    }
 
     /// <summary>
     /// Find an executable on <c>PATH</c>. Windows uses <c>where</c> and verifies the file exists, because
