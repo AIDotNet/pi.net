@@ -57,7 +57,7 @@ public class ModelCatalogTests
         // 未发布批：GPT-6.2 Astra/Sol 在 openai/azure/openai-codex 各 2 条（+6）、
         // Qwen Token Plan Team 去掉 2 个 deprecated（-4）并补 qwen4-max-preview（+2）、
         // Individual 补 deepseek-v4.1-flash/1017 与 qwen4-max-preview（+6）→ 1740。
-        Assert.Equal(1748, total);
+        Assert.Equal(1750, total);
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ public class ModelCatalogTests
         // chat 桶 1602 → 1598：openrouter 的 openai-completions 组净减 16（+10 / -26），
         // 其余 provider 净增 12。总量反而涨了 2——image / classifier 桶加得更多。
         // 1.5.2 新增 12 个 chat 模型 → 1610；未发布批 +10 → 1620。
-        Assert.Equal(1615, total);
+        Assert.Equal(1617, total);
     }
 
     /// <summary>
@@ -362,6 +362,7 @@ public class ModelCatalogTests
         Assert.Null(All.GetBuiltinModel("groq", "qwen/qwen3.6-27b"));
 
         Assert.NotNull(All.GetBuiltinModel("mistral", "mistral-medium-latest"));
+        Assert.NotNull(All.GetBuiltinModel("google", "vendor-gemini-4-argon"));
         Assert.NotNull(All.GetBuiltinModel("qwen-token-plan-individual", "qwen4-max"));
         Assert.Null(All.GetBuiltinModel("qwen-token-plan-individual", "qwen4-max-preview"));
         Assert.NotNull(All.GetBuiltinModel("cloudflare-workers-ai", "@cf/zai-org/glm-5.3"));
