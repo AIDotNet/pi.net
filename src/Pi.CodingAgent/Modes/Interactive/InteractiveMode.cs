@@ -360,6 +360,8 @@ public partial class InteractiveMode
         _widgetContainerAbove = new Container();
         _widgetContainerBelow = new Container();
         _keybindings = Core.KeybindingsManager.Create();
+        if (_keybindings.LoadError is { } keybindingsError)
+            ShowWarning($"Invalid keybindings.json ({keybindingsError}); using default keybindings.");
         GlobalKeybindings.Set(_keybindings);
         var editorPaddingX = SettingsManager.GetEditorPaddingX();
         var autocompleteMaxVisible = SettingsManager.GetAutocompleteMaxVisible();

@@ -352,6 +352,8 @@ public partial class InteractiveMode
             }).ConfigureAwait(true);
             RestoreChatBeforeSessionStart();
             _keybindings.Reload();
+            if (_keybindings.LoadError is { } keybindingsError)
+                ShowWarning($"Invalid keybindings.json ({keybindingsError}); using default keybindings.");
             var activeHeader = _customHeader ?? _builtInHeader;
             if (activeHeader is IExpandable expandableHeader)
             {

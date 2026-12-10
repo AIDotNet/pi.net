@@ -313,16 +313,23 @@ public static class KeybindingsConfigFile
     }
 
     /// <summary>Read a raw config object from disk, or null when missing or unparsable.</summary>
-    public static JsonObject? LoadRawConfig(string path)
+    public static JsonObject? LoadRawConfig(string path) => LoadRawConfig(path, out _);
+
+    /// <summary>
+    /// 上游 1.9.0：解析失败不能静默吞掉——返回 null 的同时给出原因，调用方提示用户后回退默认键位。
+    /// </summary>
+    public static JsonObject? LoadRawConfig(string path, out string? error)
     {
+        error = null;
         if (!File.Exists(path)) return null;
         try
         {
             var parsed = JsonNode.Parse(Text.StripBom(File.ReadAllText(path)));
             return parsed as JsonObject;
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            error = exception.Message;
             return null;
         }
     }
@@ -370,27 +377,34 @@ public class KeybindingsManager : Pi.Tui.KeybindingsManager
         _configPath = configPath;
     }
 
+    /// <summary>最近一次读取 keybindings.json 的解析错误；null 表示文件正常或不存在。</summary>
+    public string? LoadError { get; private set; }
+
     /// <summary>Create a manager backed by <c>&lt;agentDir&gt;/keybindings.json</c>.</summary>
     public static KeybindingsManager Create(string? agentDir = null)
     {
         var configPath = NodePath.Join(agentDir ?? Config.GetAgentDir(), "keybindings.json");
-        return new KeybindingsManager(LoadFromFile(configPath), configPath);
+        var (config, error) = LoadFromFile(configPath);
+        return new KeybindingsManager(config, configPath) { LoadError = error };
     }
 
     /// <summary>Re-read the config file, if this manager was created with one.</summary>
     public void Reload()
     {
         if (_configPath is null) return;
-        SetUserBindings(LoadFromFile(_configPath));
+        var (config, error) = LoadFromFile(_configPath);
+        LoadError = error;
+        SetUserBindings(config);
     }
 
     /// <summary>The effective config: every binding id mapped to its resolved keys.</summary>
     public KeybindingsConfig GetEffectiveConfig() => GetResolvedBindings();
 
-    private static KeybindingsConfig LoadFromFile(string path)
+    private static (KeybindingsConfig Config, string? Error) LoadFromFile(string path)
     {
-        var rawConfig = KeybindingsConfigFile.LoadRawConfig(path);
-        if (rawConfig is null) return new KeybindingsConfig();
-        return KeybindingsConfigFile.ToKeybindingsConfig(KeybindingsConfigFile.MigrateKeybindingsConfig(rawConfig).Config);
+        var rawConfig = KeybindingsConfigFile.LoadRawConfig(path, out var error);
+        if (rawConfig is null) return (new KeybindingsConfig(), error);
+        return (KeybindingsConfigFile.ToKeybindingsConfig(
+            KeybindingsConfigFile.MigrateKeybindingsConfig(rawConfig).Config), null);
     }
 }
