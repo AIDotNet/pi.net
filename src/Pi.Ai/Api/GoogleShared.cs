@@ -86,7 +86,8 @@ public static class GoogleShared
 
     // thought 签名必须是 base64（TYPE_BYTES）。
     private static readonly System.Text.RegularExpressions.Regex Base64SignaturePattern =
-        new("^[A-Za-z0-9+/]+={0,2}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+        // 上游 1.8.0：Gemini 兼容主机返回 URL-safe base64（-_），此前被判非法导致跟进请求 400。
+        new("^[-A-Za-z0-9+/_]+={0,2}$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static bool IsValidThoughtSignature(string? signature)
     {
