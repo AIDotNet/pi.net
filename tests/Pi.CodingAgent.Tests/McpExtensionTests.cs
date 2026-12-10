@@ -220,6 +220,7 @@ public class McpExtensionTests
         SendMessage = (_, _) => { },
         SendUserMessage = (_, _) => { },
         AppendEntry = (_, _) => { },
+        AppendUsage = (_, _, _, _, _) => "",
         SetSessionName = _ => { },
         GetSessionName = () => null,
         SetLabel = (_, _) => { },

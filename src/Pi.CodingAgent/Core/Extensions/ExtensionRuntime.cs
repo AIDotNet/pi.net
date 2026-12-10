@@ -45,6 +45,7 @@ public interface IExtensionRuntime
     void SendUserMessage(MessageContent content, SendUserMessageOptions? options);
 
     void AppendEntry(string customType, object? data);
+    string AppendUsage(string kind, string provider, string model, Pi.Ai.Types.Usage usage, string? note);
 
     void SetSessionName(string name);
 

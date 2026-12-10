@@ -86,6 +86,8 @@ internal sealed class ExtensionRuntimeImpl : IExtensionRuntime
         Actions.SendUserMessage(content, options);
 
     public void AppendEntry(string customType, object? data) => Actions.AppendEntry(customType, data);
+    public string AppendUsage(string kind, string provider, string model, Pi.Ai.Types.Usage usage, string? note)
+        => Actions.AppendUsage(kind, provider, model, usage, note);
 
     public void SetSessionName(string name) => Actions.SetSessionName(name);
 
@@ -463,6 +465,9 @@ internal sealed class ExtensionApiImpl : IExtensionApi
         AssertActive();
         runtime.SendUserMessage(new MessageContent.Blocks(content), options);
     }
+
+    public string AppendUsage(string kind, string provider, string model, Pi.Ai.Types.Usage usage, string? note = null)
+        => runtime.AppendUsage(kind, provider, model, usage, note);
 
     public void AppendEntry(string customType, object? data = null)
     {

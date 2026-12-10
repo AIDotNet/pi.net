@@ -1010,6 +1010,8 @@ public partial class AgentSession
                             task.Exception?.GetBaseException().Message ?? "unknown")),
                         TaskScheduler.Default);
                 },
+                AppendUsage = (kind, provider, model, usage, note) =>
+                    SessionManager.AppendUsage(kind, provider, model, usage, note).Id!,
                 AppendEntry = (customType, data) =>
                 {
                     var entryId = SessionManager.AppendCustomEntry(customType, data);

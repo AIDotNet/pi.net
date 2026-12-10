@@ -330,7 +330,7 @@ public class ExtensionContractTests
         Assert.Equal(Expected("on", "registerTool", "registerCommand", "registerShortcut",
             "registerFlag", "getFlag", "registerMessageRenderer", "registerMarkdownTransformer",
             "registerEntryRenderer", "registerToolRenderer", "sendMessage", "sendUserMessage",
-            "appendEntry", "setSessionName", "getSessionName", "setLabel", "exec", "getActiveTools",
+            "appendEntry", "appendUsage", "setSessionName", "getSessionName", "setLabel", "exec", "getActiveTools",
             "getAllTools", "getSettings", "setActiveTools", "getCommands", "setModel",
             "getThinkingLevel", "setThinkingLevel", "registerProvider", "unregisterProvider",
             "registerMcpServer", "unregisterMcpServer", "getMcpServers", "registerVirtualModel",

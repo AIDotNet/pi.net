@@ -170,6 +170,8 @@ public delegate void SendUserMessageHandler(MessageContent content, SendUserMess
 
 /// <summary>TS <c>AppendEntryHandler</c>.</summary>
 public delegate void AppendEntryHandler(string customType, object? data);
+/// <summary>TS <c>AppendUsageHandler</c>（1.8.0）：扩展记录不随消息携带的模型用量。</summary>
+public delegate string AppendUsageHandler(string kind, string provider, string model, Pi.Ai.Types.Usage usage, string? note);
 
 /// <summary>TS <c>SetSessionNameHandler</c>.</summary>
 public delegate void SetSessionNameHandler(string name);
@@ -345,6 +347,8 @@ public interface IExtensionApi
 
     /// <summary>Append a custom entry to the session for state persistence (not sent to LLM).</summary>
     void AppendEntry(string customType, object? data = null);
+    /// <summary>记录模型用量（如子 agent 的），footer 成本与会话统计会计入；返回条目 id。</summary>
+    string AppendUsage(string kind, string provider, string model, Pi.Ai.Types.Usage usage, string? note = null);
 
     // ---- Session metadata ----
 
