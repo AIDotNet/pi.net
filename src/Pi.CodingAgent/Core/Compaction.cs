@@ -131,6 +131,8 @@ public static class Compaction
             long estimated = 0;
             foreach (var message in messages)
             {
+                // 上游 1.7.0 #12513：!! 命令的输出不进 LLM 上下文，也不计入上下文估算。
+                if (message is BashExecutionMessage { ExcludeFromContext: true }) continue;
                 estimated += EstimateTokens(message);
             }
 
@@ -142,6 +144,7 @@ public static class Compaction
         long trailingTokens = 0;
         for (var i = index + 1; i < messages.Count; i++)
         {
+            if (messages[i] is BashExecutionMessage { ExcludeFromContext: true }) continue;
             trailingTokens += EstimateTokens(messages[i]);
         }
 

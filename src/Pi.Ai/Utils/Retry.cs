@@ -104,9 +104,22 @@ public static class Retry
         "rate.?limit",
         "too many requests",
         // HTTP 状态码必须独立出现：请求 id 或字节数里的数字（req_011CU503xyz、5242880 bytes）不算重试信号（上游 #11057）。
-        "(?<![a-z0-9])(?:429|500|502|503|504|520|524)(?![a-z0-9])",
+        // 525 = Cloudflare SSL handshake failure（上游 #12206）。
+        "(?<![a-z0-9])(?:429|500|502|503|504|520|524|525)(?![a-z0-9])",
         // 同时覆盖 "The service is temporarily unavailable"（上游 #10965）。
         "service.?(?:is.?)?(?:temporarily.?)?unavailable",
+        // Bedrock 的 token 限流以 "Throttling error: Too many tokens, ..." 返回（上游 #12574）。
+        // 前缀必须出现在消息开头，避免正文里引用该文案的校验错误被误判。
+        "^Throttling error:",
+        // 网关 "provider is temporarily unavailable"（上游 #12206）。
+        "provider.?(?:is.?)?(?:temporarily.?)?unavailable",
+        // 流式响应中的 Anthropic api_error 事件与部分响应（上游 #12206）。
+        "api_error",
+        "partial.?response",
+        // "request rate increased too quickly" 限流（上游 #12407）。
+        "request rate increased too quickly",
+        // OpenAI Responses 的 "upstream_error: upstream SSE stream failed"（上游 #12605）。
+        "upstream SSE stream failed",
         "server.?error",
         "internal.?error",
 

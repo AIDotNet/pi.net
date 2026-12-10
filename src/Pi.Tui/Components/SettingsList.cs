@@ -66,6 +66,9 @@ public sealed class SettingsListOptions
 /// </summary>
 public class SettingsList : IComponent
 {
+    /// <summary>仅用于回放 1.7.0 之前录制的差分语料：保留硬编码的 Enter/Esc 提示文案。</summary>
+    internal static bool UseLegacyHintsForCorpus;
+
     private const int MaxLabelWidth = 36;
 
     private readonly List<SettingItem> _items;
@@ -456,13 +459,25 @@ public class SettingsList : IComponent
 
     private void AddHintLine(List<string> lines, int width)
     {
+        if (UseLegacyHintsForCorpus)
+        {
+            lines.Add("");
+            lines.Add(TextLayout.TruncateToWidth(
+                _theme.Hint(_searchEnabled
+                    ? "  Type to search · Enter/Space to change · Esc to cancel"
+                    : "  Enter/Space to change · Esc to cancel"), width));
+            return;
+        }
+
+        // 上游 1.7.0 #12541：提示名取配置的键位，不再硬编码 Enter/Esc。Space 保持字面量（处理器直接检查 " "）。
+        var kb = GlobalKeybindings.Get();
+        var confirm = string.Join("/", kb.GetKeys(TuiKeybindingIds.SelectConfirm).Append("space"));
+        var cancel = string.Join("/", kb.GetKeys(TuiKeybindingIds.SelectCancel));
+        var keysHint = $"{confirm} to change · {cancel} to cancel";
         lines.Add("");
         lines.Add(
             TextLayout.TruncateToWidth(
-                _theme.Hint(
-                    _searchEnabled
-                        ? "  Type to search · Enter/Space to change · Esc to cancel"
-                        : "  Enter/Space to change · Esc to cancel"),
+                _theme.Hint(_searchEnabled ? $"  Type to search · {keysHint}" : $"  {keysHint}"),
                 width));
     }
 }

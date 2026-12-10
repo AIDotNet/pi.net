@@ -51,6 +51,21 @@ public class SseLineEndingTests
     }
 
     /// <summary>每次 ReadAsync 返回一个预设分片；全部读完后返回 0。</summary>
+    /// <summary>上游 1.6.1 #12224：大事件分很多 chunk 到达时按增量游标解析，旧实现每块重扫整行。</summary>
+    [Fact]
+    public async Task LargeEventSplitIntoManyChunksIsParsedOnce()
+    {
+        var payload = new string('x', 200_000);
+        var chunks = new List<string> { "data: " };
+        for (var i = 0; i < payload.Length; i += 400)
+            chunks.Add(payload.Substring(i, Math.Min(400, payload.Length - i)));
+        chunks.Add("\n\n");
+
+        var events = await ParseAsync(chunks.ToArray());
+
+        Assert.Equal(payload, Assert.Single(events).Data);
+    }
+
     private sealed class ChunkStream : Stream
     {
         private readonly Queue<byte[]> _chunks;

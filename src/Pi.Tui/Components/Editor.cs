@@ -726,7 +726,11 @@ public class Editor : IEditorComponent, IFocusable
         SetAutocompleteTriggerCharacters(provider.TriggerCharacters ?? []);
     }
 
-    /// <summary>Add a prompt to history for up/down arrow navigation.</summary>
+    /// <summary>
+    /// Add a prompt to history for up/down arrow navigation.
+    /// 上游 1.6.1 #12279：已在历史里的提示移到最前，而不是重复添加（zsh HIST_IGNORE_ALL_DUPS）；
+    /// /tree 导航、/fork、/clone、/resume 重新填充历史时不再越积越多。
+    /// </summary>
     public void AddToHistory(string text)
     {
         var trimmed = JsString.Trim(text);
@@ -735,10 +739,10 @@ public class Editor : IEditorComponent, IFocusable
             return;
         }
 
-        // Don't add consecutive duplicates.
-        if (_history.Count > 0 && _history[0] == trimmed)
+        var existing = _history.IndexOf(trimmed);
+        if (existing >= 0)
         {
-            return;
+            _history.RemoveAt(existing);
         }
 
         _history.Insert(0, trimmed);
@@ -1097,44 +1101,9 @@ public class Editor : IEditorComponent, IFocusable
                 return;
             }
 
-            if (kb.Matches(data, TuiKeybindingIds.SelectConfirm))
+            if (kb.Matches(data, TuiKeybindingIds.SelectConfirm) && !ConfirmAutocomplete())
             {
-                var selected = _autocompleteList.GetSelectedItem();
-                if (selected is not null && _autocompleteProvider is not null)
-                {
-                    // 只有「命令名」菜单里的 Enter 才执行斜杠命令。路径菜单的前缀也可能是 "/"，
-                    // （"look at /tmp/fi"、"/open /tm"），所以要在应用补全前看上下文：补全后的
-                    // "/model " 已经带空格了。
-                    var beforeCursor = JsString.Slice(LineAt(_state.Lines, _state.CursorLine), 0, _state.CursorCol);
-                    // 只有命令名上下文里的 Enter 才执行命令；路径/参数菜单的前缀也可能以 "/"
-                    // 开头，所以看上下文而不是只看前缀（#12309）。
-                    var submitsCommand = _autocompletePrefix.StartsWith('/')
-                        && IsInSlashCommandNameContext(beforeCursor);
-                    PushUndoSnapshot();
-                    _lastAction = LastAction.None;
-                    var result = _autocompleteProvider.ApplyCompletion(
-                        [.. _state.Lines],
-                        _state.CursorLine,
-                        _state.CursorCol,
-                        ToAutocompleteItem(selected),
-                        _autocompletePrefix);
-                    _state.Lines = [.. result.Lines];
-                    _state.CursorLine = result.CursorLine;
-                    SetCursorCol(result.CursorCol);
-
-                    if (submitsCommand)
-                    {
-                        CancelAutocomplete();
-
-                        // Fall through to submit.
-                    }
-                    else
-                    {
-                        CancelAutocomplete();
-                        OnChange?.Invoke(GetText());
-                        return;
-                    }
-                }
+                return;
             }
         }
 
@@ -3097,6 +3066,39 @@ public class Editor : IEditorComponent, IFocusable
         _autocompleteState = null;
         _autocompleteList = null;
         _autocompletePrefix = "";
+    }
+
+    /// <summary>
+    /// 应用当前选中的补全项。上游 1.7.0：protected，子类可复用「tui.select.confirm 应用补全」的语义。
+    /// 返回 false 表示已消费该按键且不应继续提交；true 表示没有可应用的补全，调用方继续执行提交。
+    /// </summary>
+    protected bool ConfirmAutocomplete()
+    {
+        if (_autocompleteState is null || _autocompleteList is null) return true;
+        var selected = _autocompleteList.GetSelectedItem();
+        if (selected is null || _autocompleteProvider is null) return true;
+
+        // 只有「命令名」菜单里的 Enter 才执行斜杠命令。路径菜单的前缀也可能是 "/"，
+        // 所以要在应用补全前看上下文：补全后的 "/model " 已经带空格了（#12309）。
+        var beforeCursor = JsString.Slice(LineAt(_state.Lines, _state.CursorLine), 0, _state.CursorCol);
+        var submitsCommand = _autocompletePrefix.StartsWith('/')
+            && IsInSlashCommandNameContext(beforeCursor);
+        PushUndoSnapshot();
+        _lastAction = LastAction.None;
+        var result = _autocompleteProvider.ApplyCompletion(
+            [.. _state.Lines],
+            _state.CursorLine,
+            _state.CursorCol,
+            ToAutocompleteItem(selected),
+            _autocompletePrefix);
+        _state.Lines = [.. result.Lines];
+        _state.CursorLine = result.CursorLine;
+        SetCursorCol(result.CursorCol);
+        CancelAutocomplete();
+
+        if (submitsCommand) return true; // fall through to submit
+        OnChange?.Invoke(GetText());
+        return false;
     }
 
     private void CancelAutocomplete()

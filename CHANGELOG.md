@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 ## [Unreleased]（v1.9.0 全量迁移进行中；逐条台账见 `docs/v1.9.0-disposition.md`。）
 
 已确认上游 `v1.9.0`（`1a6ac0bd5`，2026-12-09）是当前最新正式版本（`git ls-remote --tags origin` 核对，
-其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 12 条。
+其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 40 条。
 
 - **MCP 字符串请求 id 归一化**（上游 #12205 / #12430）：服务器把客户端的整数 id 以字符串回显时，
   `JsonRpcId.NormalizeOwnRequestId` 把规范十进制字符串映射回整数，响应与 progressToken 都能匹配；
@@ -27,6 +27,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 - **OAuth `signedInLabel`**（上游 1.9.0）：登录成功文案可自定义，缺省 `Logged in to <provider>`；CLI 与
   交互模式均已接线，新增 3 条用例。
 - **`pi.getAllTools()` 暴露 `outputSchema`**（上游 1.9.0）：`ToolInfo` 携带返回结构，新增断言。
+
+第三批（v1.6.1–v1.8.0 的叶子修复与目录数据）：
+- `Editor.addToHistory()` 去重并移到最前（#12279）、`Input` 键位含 shift 删除键、
+  `SettingsList` 提示读配置键位、`Editor.confirmAutocomplete()` 提取为 protected；
+- Markdown 未闭合货币 `$` 仍渲染（#12389）、OSC 8 超长 URL 不生成超链接（#12416）；
+- `StdinBuffer` 与 MCP SSE 改用增量扫描游标（#12224），大分片线性时间；
+- Program Resume Protocol（OSC 7577）的 token/报告/清除编码（1.7.0）；
+- 瞬时错误重试新增 525 / provider unavailable / api_error / Bedrock Throttling 等文案，
+  `request_too_large` 改为独立 token 才认作超窗（#12343/#12574/#12605）；
+- 目录数据：退役模型移除、默认模型更新、Gemini 3+ strictMode。
 
 ## [1.6.0] - 2026-11-20
 

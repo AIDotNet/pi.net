@@ -144,8 +144,10 @@ public static class TuiKeybindings
         [TuiKeybindingIds.EditorJumpBackward] = new("ctrl+alt+]", "Jump backward to character"),
         [TuiKeybindingIds.EditorPageUp] = new(new[] { "pageUp", "ctrl+pageUp" }, "Page up"),
         [TuiKeybindingIds.EditorPageDown] = new(new[] { "pageDown", "ctrl+pageDown" }, "Page down"),
-        [TuiKeybindingIds.EditorDeleteCharBackward] = new("backspace", "Delete character backward"),
-        [TuiKeybindingIds.EditorDeleteCharForward] = new(new[] { "delete", "ctrl+d" }, "Delete character forward"),
+        // 上游 1.8.0：shift+backspace / shift+delete 与 Editor 的硬编码处理合并到同一默认键位，
+        // Input 等子类也据此删除字符。
+        [TuiKeybindingIds.EditorDeleteCharBackward] = new(new[] { "backspace", "shift+backspace" }, "Delete character backward"),
+        [TuiKeybindingIds.EditorDeleteCharForward] = new(new[] { "delete", "ctrl+d", "shift+delete" }, "Delete character forward"),
         [TuiKeybindingIds.EditorDeleteWordBackward] = new(new[] { "ctrl+w", "alt+backspace" }, "Delete word backward"),
         [TuiKeybindingIds.EditorDeleteWordForward] = new(new[] { "alt+d", "alt+delete" }, "Delete word forward"),
         [TuiKeybindingIds.EditorDeleteToLineStart] = new("ctrl+u", "Delete to line start"),

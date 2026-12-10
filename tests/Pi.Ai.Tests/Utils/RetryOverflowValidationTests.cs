@@ -366,7 +366,37 @@ public class ValidationTests
         Assert.True(Retry.IsRetryableAssistantError(
             ErrorMessage("websocket_connection_limit_reached")));
         Assert.False(Retry.IsRetryableAssistantError(ErrorMessage("connection limit reached")));
+        // #12574：限流前缀必须出现在开头，正文中引用不算。
+        Assert.False(Retry.IsRetryableAssistantError(
+            ErrorMessage("Validation error: unexpected Throttling error: prefix")));
     }
+    /// <summary>上游 1.6.1 / 1.8.0 新增的瞬时错误重试文案。</summary>
+    [Fact]
+    public void NewlyRetryableProviderErrors()
+    {
+        foreach (var message in new[]
+        {
+            "Cloudflare API error (525): SSL handshake failed",
+            "provider is temporarily unavailable",
+            "stream ended with api_error event",
+            "partial response received",
+            "request rate increased too quickly",
+            "upstream_error: upstream SSE stream failed",
+            "Throttling error: Too many tokens, please wait before trying again.",
+        })
+        {
+            Assert.True(Retry.IsRetryableAssistantError(ErrorMessage(message)), message);
+        }
+    }
+
+    /// <summary>上游 1.6.1 #12343：request_too_large 必须独立出现，长标识符里的片段不算超窗。</summary>
+    [Fact]
+    public void RequestTooLargeInsideLongerIdentifierIsNotOverflow()
+    {
+        Assert.False(Overflow.IsContextOverflow(ErrorMessage("plugin_request_too_large")));
+        Assert.True(Overflow.IsContextOverflow(ErrorMessage("request_too_large")));
+    }
+
     private static AssistantMessage ErrorMessage(string text)
         => new([], StopReason.Error, ErrorMessage: text, UsageStats: new Usage(1, 1));
 }

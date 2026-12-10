@@ -74,22 +74,34 @@ public static class SseStream
         // 下一个 chunk 开头的 LF 要跳过（否则会被当成空行分发事件，导致 "stream ended without a response"）。
         var skipLeadingLf = false;
         var buffered = new StringBuilder();
+        // 上游 1.6.1 #12224：记录已扫描到的位置，未完成的事件行只扫新增部分；否则每个 chunk
+        // 都从头重扫整行，多 MiB 的 SSE 事件会耗秒级 CPU。字节计数同样增量维护，避免每次 ToString()。
+        var scanStart = 0;
+        long bufferedBytes = 0;
         var buffer = new byte[8192];
 
         void ConsumeLines()
         {
-            var text = buffered.ToString();
-            var start = 0;
-            for (var i = 0; i < text.Length; i++)
+            while (true)
             {
-                var ch = text[i];
-                if (ch != '\r' && ch != '\n') continue;
-                ProcessLine(text[start..i]);
-                if (ch == '\r')
+                var newline = -1;
+                for (var i = scanStart; i < buffered.Length; i++)
                 {
-                    if (i + 1 < text.Length)
+                    if (buffered[i] is '\r' or '\n') { newline = i; break; }
+                }
+                if (newline < 0)
+                {
+                    scanStart = buffered.Length;
+                    return;
+                }
+
+                var line = buffered.ToString(0, newline);
+                var after = newline + 1;
+                if (buffered[newline] == '\r')
+                {
+                    if (after < buffered.Length)
                     {
-                        if (text[i + 1] == '\n') i++;
+                        if (buffered[after] == '\n') after++;
                     }
                     else
                     {
@@ -97,10 +109,11 @@ public static class SseStream
                         skipLeadingLf = true;
                     }
                 }
-                start = i + 1;
+                bufferedBytes -= Encoding.UTF8.GetByteCount(buffered.ToString(0, after));
+                buffered.Remove(0, after);
+                scanStart = 0;
+                ProcessLine(line);
             }
-            buffered.Clear();
-            buffered.Append(text[start..]);
         }
 
         try
@@ -116,8 +129,9 @@ public static class SseStream
                     skipLeadingLf = false;
                 }
                 buffered.Append(chunk);
+                bufferedBytes += Encoding.UTF8.GetByteCount(chunk);
                 ConsumeLines();
-                if (Encoding.UTF8.GetByteCount(buffered.ToString()) > maxEventBytes)
+                if (bufferedBytes > maxEventBytes)
                     throw new InvalidOperationException($"MCP SSE event exceeds {maxEventBytes} bytes");
             }
             if (skipLeadingLf && buffered.Length > 0 && buffered[0] == '\n') buffered.Remove(0, 1);

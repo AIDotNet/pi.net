@@ -33,6 +33,9 @@ namespace Pi.Tui.Tests;
 /// </remarks>
 public class ExtraComponentsCorpusTests
 {
+    /// <summary>语料录制于 1.7.0 之前，回放 SettingsList 的旧提示文案（见 SettingsList.UseLegacyHintsForCorpus）。</summary>
+    public ExtraComponentsCorpusTests() => SettingsList.UseLegacyHintsForCorpus = true;
+
     // ------------------------------------------------------------------
     // Corpus loading
     // ------------------------------------------------------------------

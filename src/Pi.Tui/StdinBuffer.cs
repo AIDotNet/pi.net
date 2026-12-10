@@ -60,6 +60,9 @@ public sealed partial class StdinBuffer : IDisposable
     private Timer? _timeout;
     private bool _pasteMode;
     private string _pasteBuffer = "";
+    // 上游 1.6.1 #12224：大粘贴的每个 chunk 都从头找结束标记会让耗时随粘贴长度平方增长；
+    // 只从上次扫描位置继续，并保留末几个字符以覆盖跨 chunk 拆开的标记。
+    private int _pasteScanStart;
     private int? _pendingKittyPrintableCodepoint;
 
     public StdinBuffer(StdinBufferOptions? options = null)
@@ -397,7 +400,7 @@ public sealed partial class StdinBuffer : IDisposable
             _pasteBuffer += _buffer;
             _buffer = "";
 
-            var endIndex = _pasteBuffer.IndexOf(BracketedPasteEnd, StringComparison.Ordinal);
+            var endIndex = FindPasteEnd();
             if (endIndex != -1)
             {
                 var pastedContent = _pasteBuffer.Substring(0, endIndex);
@@ -405,6 +408,7 @@ public sealed partial class StdinBuffer : IDisposable
 
                 _pasteMode = false;
                 _pasteBuffer = "";
+                _pasteScanStart = 0;
                 _pendingKittyPrintableCodepoint = null;
 
                 Paste?.Invoke(pastedContent);
@@ -436,7 +440,7 @@ public sealed partial class StdinBuffer : IDisposable
             _pasteBuffer = _buffer;
             _buffer = "";
 
-            var endIndex = _pasteBuffer.IndexOf(BracketedPasteEnd, StringComparison.Ordinal);
+            var endIndex = FindPasteEnd();
             if (endIndex != -1)
             {
                 var pastedContent = _pasteBuffer.Substring(0, endIndex);
@@ -444,6 +448,7 @@ public sealed partial class StdinBuffer : IDisposable
 
                 _pasteMode = false;
                 _pasteBuffer = "";
+                _pasteScanStart = 0;
                 _pendingKittyPrintableCodepoint = null;
 
                 Paste?.Invoke(pastedContent);
@@ -569,6 +574,14 @@ public sealed partial class StdinBuffer : IDisposable
     }
 
     /// <summary>Release resources; equivalent to <see cref="Clear"/> plus timer disposal.</summary>
+    private int FindPasteEnd()
+    {
+        var index = _pasteBuffer.IndexOf(BracketedPasteEnd, _pasteScanStart, StringComparison.Ordinal);
+        if (index < 0)
+            _pasteScanStart = Math.Max(0, _pasteBuffer.Length - BracketedPasteEnd.Length + 1);
+        return index;
+    }
+
     public void Dispose()
     {
         lock (_gate)

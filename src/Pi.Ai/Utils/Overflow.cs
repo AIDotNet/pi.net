@@ -16,7 +16,9 @@ public static class Overflow
     [
         new(@"prompt (?:is )?too long", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), // Anthropic / z.ai
         new(@"prompt exceeds max length", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), // z.ai CN
-        new(@"request_too_large", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), // Anthropic 413 字节超限
+        // 上游 1.6.1 #12343 / #12438：request_too_large 必须是独立错误码；plugin_request_too_large
+        // 之类的更长标识符不是上下文溢出，不应触发 compact-and-retry。
+        new(@"(?<![a-z0-9_])request_too_large(?![a-z0-9_])", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), // Anthropic 413 字节超限
         new(@"input is too long for requested model", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), // Bedrock
         new(@"exceeds the context window", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), // OpenAI
         new(@"exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))",

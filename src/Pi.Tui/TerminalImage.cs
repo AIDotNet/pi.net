@@ -1068,7 +1068,14 @@ public static partial class TerminalImage
     /// terminals that support OSC 8 (Ghostty, Kitty, WezTerm, iTerm2, VSCode, and others). In terminals
     /// that do not support OSC 8, the escape sequences are ignored and only the plain text is displayed.
     /// </summary>
-    public static string Hyperlink(string text, string url) => $"\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\";
+    /// <summary>
+    /// OSC 8 超链接。上游 1.6.1 #12416：URL 超过 8192 字符时只返回纯文本——终端为超长 URL
+    /// 分配的属性缓冲可能耗尽堆内存；超长 URL 仍显示，只是不可点击。
+    /// </summary>
+    public static string Hyperlink(string text, string url)
+        => url.Length > 8192
+            ? text
+            : $"\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\";
 
     /// <summary>Shorten home-prefixed absolute paths to <c>~/...</c> for compact display.</summary>
     private static string ShortenImagePath(string filename)

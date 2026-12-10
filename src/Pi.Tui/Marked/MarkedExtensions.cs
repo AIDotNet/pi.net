@@ -201,7 +201,11 @@ public static class MarkedLatexExtensions
         if (closingIndex < 0)
         {
             var pendingSource = JsString.Slice(source, opening.Length);
-            if (opening.StartsWith("\\", StringComparison.Ordinal) || LooksLikePendingDollarMath(pendingSource))
+            // 上游 1.6.1 #12416：闭合公式不能跨行，$ 后紧跟数字通常是货币（+$50），两者都不可能是
+            // 仍在流式输入的公式；此时把段落余下部分交回 Markdown 解析，避免整段变原始文本。
+            var pendingMath = pendingSource.Length > 0 && !char.IsDigit(pendingSource[0])
+                && !pendingSource.Contains('\n') && LooksLikePendingDollarMath(pendingSource);
+            if (opening.StartsWith("\\", StringComparison.Ordinal) || pendingMath)
             {
                 return new MarkedToken { Type = "latex", Raw = source, Text = pendingSource, Pending = true };
             }
