@@ -145,6 +145,9 @@ public record ClassifierOptions
     /// <summary>客户端身份（UA 形态 + provider 归属头）。对应 TS <c>ClassifierOptions.identity</c>。</summary>
     public Utils.ClientIdentity? Identity { get; init; }
 
+    /// <summary>上游 1.8.0：会话 id，pi-decision 转发给服务端用于归因。</summary>
+    public string? SessionId { get; init; }
+
     public int? TimeoutMs { get; init; }
 
     public int? MaxRetries { get; init; }

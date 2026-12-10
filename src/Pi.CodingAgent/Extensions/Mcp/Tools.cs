@@ -131,6 +131,8 @@ public static partial class McpTools
     /// </summary>
     private static JsonObject ContentBlockSchema() => new()
     {
+        // 上游 1.9.0：给内容块 schema 加标题，code mode 的 api() 每次回答只声明一次。
+        ["title"] = "McpContent",
         ["type"] = "object",
         ["properties"] = new JsonObject
         {

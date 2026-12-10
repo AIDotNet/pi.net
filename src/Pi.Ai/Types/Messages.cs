@@ -188,6 +188,10 @@ public sealed record Usage(long Input, long Output, long CacheRead = 0, long Cac
     [JsonPropertyName("reasoning")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? Reasoning { get; init; }
+    /// <summary>上游 1.7.0：图片输出 token（<see cref="Output"/> 的子集），openrouter-images 上报。</summary>
+    [JsonPropertyName("imageOutput")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ImageOutput { get; init; }
 
     /// <summary>总 token（provider 上报值）。对应 TS <c>totalTokens</c>。</summary>
     [JsonPropertyName("totalTokens")]

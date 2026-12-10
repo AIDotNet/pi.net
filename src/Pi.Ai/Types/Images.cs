@@ -63,6 +63,14 @@ public record ImagesOptions
     public Utils.ClientIdentity? Identity { get; init; }
 
     /// <summary>HTTP 请求超时（毫秒）。</summary>
+    /// <summary>上游 1.7.0：图片宽高比与尺寸（如 "1:1" / "1024x1024"）。</summary>
+    public string? AspectRatio { get; init; }
+
+    public string? Size { get; init; }
+
+    /// <summary>上游 1.8.0：会话 id，由 pi-image 转发。</summary>
+    public string? SessionId { get; init; }
+
     public int? TimeoutMs { get; init; }
 
     public int? MaxRetries { get; init; }

@@ -80,7 +80,10 @@ public static class ModelOperations
                 {
                     matchedThreshold = tier.InputTokensAbove;
                     rates = new ModelCostRates(
-                        tier.Input, tier.Output, tier.CacheRead ?? 0, tier.CacheWrite ?? 0);
+                        tier.Input, tier.Output, tier.CacheRead ?? 0, tier.CacheWrite ?? 0)
+                    {
+                        ImageOutput = rates.ImageOutput,
+                    };
                 }
             }
         }
@@ -89,7 +92,9 @@ public static class ModelOperations
         var shortWrite = usage.CacheWrite - longWrite;
         var cost = new UsageCost(
             Input: rates.Input / 1_000_000 * usage.Input,
-            Output: rates.Output / 1_000_000 * usage.Output,
+            // 上游 1.7.0：图片输出 token 按 imageOutput 单价计费；未上报时整桶仍走 output 单价。
+            Output: rates.Output / 1_000_000 * (usage.Output - (usage.ImageOutput ?? 0))
+                + (rates.ImageOutput ?? rates.Output) / 1_000_000 * (usage.ImageOutput ?? 0),
             CacheRead: (rates.CacheRead ?? 0) / 1_000_000 * usage.CacheRead,
             CacheWrite: ((rates.CacheWrite ?? 0) * shortWrite + rates.Input * 2 * longWrite) / 1_000_000);
         // 目录价重算：总价不再来自 provider 上报。

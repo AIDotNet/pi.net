@@ -19,6 +19,9 @@ public sealed record ModelCostTier(
 /// <summary>成本费率（美元/百万 token）。对应 TS <c>ModelCostRates</c>（含可选阶梯 <c>tiers</c>）。</summary>
 public sealed record ModelCostRates(double Input, double Output, double? CacheRead = null, double? CacheWrite = null)
 {
+    /// <summary>上游 1.7.0：图片输出 token 的单价（按 token，非按张）。</summary>
+    public double? ImageOutput { get; init; }
+
     /// <summary>请求级阶梯费率；最高命中阈值整单生效。对应 TS <c>ModelCost.tiers</c>。</summary>
     public IReadOnlyList<ModelCostTier>? Tiers { get; init; }
 }

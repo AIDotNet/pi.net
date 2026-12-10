@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 ## [Unreleased]（v1.9.0 全量迁移进行中；逐条台账见 `docs/v1.9.0-disposition.md`。）
 
 已确认上游 `v1.9.0`（`1a6ac0bd5`，2026-12-09）是当前最新正式版本（`git ls-remote --tags origin` 核对，
-其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 42 条。
+其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更中已真实移植 58 条。
 
 - **MCP 字符串请求 id 归一化**（上游 #12205 / #12430）：服务器把客户端的整数 id 以字符串回显时，
   `JsonRpcId.NormalizeOwnRequestId` 把规范十进制字符串映射回整数，响应与 progressToken 都能匹配；
@@ -38,7 +38,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
   `request_too_large` 改为独立 token 才认作超窗（#12343/#12574/#12605）；
 - 目录数据：退役模型移除、默认模型更新、Gemini 3+ strictMode；
 - transcript 提示拆成四个独立开关（cacheMisses/cacheWarming/compactionCosts/reasoningDrops），
-  旧 showCacheMissNotices 自动迁移到全部四项。
+  旧 showCacheMissNotices 自动迁移到全部四项；
+- 图片用量字段 `imageOutput` 与 `cost.imageOutput` 计价、图片/分类选项的 `aspectRatio`/`size`/`sessionId`、
+  Bedrock `supportsReasoningReplay`、MCP 内容块 schema 标题 `McpContent`。
 
 ## [1.6.0] - 2026-11-20
 

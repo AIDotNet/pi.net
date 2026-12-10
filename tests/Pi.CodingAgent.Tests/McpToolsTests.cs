@@ -100,6 +100,8 @@ public class McpToolsTests
         Assert.Equal("array", properties["content"]!["type"]!.GetValue<string>());
         // 内容块是一个紧凑类型：type 枚举 + 文本与图片块最常读的字段，未知键放行。
         var items = properties["content"]!["items"]!.AsObject();
+        // 上游 1.9.0：标题让 code mode 的 api() 每次回答只声明一次内容块结构。
+        Assert.Equal("McpContent", items["title"]!.GetValue<string>());
         Assert.Equal("object", items["type"]!.GetValue<string>());
         Assert.Equal(
             ["text", "image", "audio", "resource_link", "resource"],
