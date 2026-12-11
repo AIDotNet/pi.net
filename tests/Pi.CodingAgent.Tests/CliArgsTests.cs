@@ -1047,4 +1047,13 @@ public sealed class CliArgsTests
 
         Assert.DoesNotContain("Extension CLI Flags:", buffer.ToString());
     }
+
+    [Fact]
+    public void AgentDirFlagIsParsed()
+    {
+        // 上游 1.7.0：--agent-dir 是 PI_CODING_AGENT_DIR 的命令行形式。
+        var parsed = CliArgs.Parse(["--agent-dir", "/tmp/my-agent", "-p", "hi"]);
+        Assert.Equal("/tmp/my-agent", parsed.AgentDir);
+        Assert.Empty(parsed.Diagnostics);
+    }
 }

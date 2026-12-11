@@ -6,9 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 ## [Unreleased]（v1.9.0 全量迁移已完成；逐条台账见 `docs/v1.9.0-disposition.md`。）
 
 已确认上游 `v1.9.0`（`1a6ac0bd5`，2026-12-09）是当前最新正式版本（`git ls-remote --tags origin` 核对，
-其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更已全部处置（已移植 236 条 / ➖ 不适用 233 条 / 待移植 0 条）。
+其上无更高 tag）；本端口基线仍为 `v1.6.0`，`v1.6.1..v1.9.0` 共 469 条 published 变更已全部处置（已移植 240 条 / ➖ 不适用 229 条 / 待移植 0 条）。
 
 最后一批（v1.6.1..v1.9.0 收尾）：
+- **全量迁移后的 differential 审计补漏**：Bedrock `supportsReasoningReplay` 从目录字段接到 `convertMessages`
+  行为（Kimi K3 多轮不再回传早期 reasoning）并补 schema/docs；Groq 四个模型改 `supportsStrictMode:false`
+  修复 strict 工具 400；DeepSeek mid-convo 旗标改挂 `deepseek-flash`；Qwen Individual CN 换 `qwen4-max`；
+  Together 删除已弃用模型及 effort 覆盖；Copilot Claude/GPT-6 补齐 mid-convo effort/tool 变化与
+  `promptCache`；Ant Ling 删除退役 Ling/Ring 2.6 并切 deepseek thinking；Claude 5.5 各宿主目录补
+  显式 `off:null`；OpenCode Jev 1.13 支持图片与 64K；Radius 网关 `decision`/`images` 进全类别目录，
+  `pi-image` 图片生成补全并注册、Radius provider 承载图片/分类；Bedrock 扁平 `reasoning_effort`；
+  Workers AI 四模型 `requiresNonNullAssistantContent`；CLI 新增 `--agent-dir`。
 - llama.cpp 模型分类/排序/标签（`preset` / `models-dir` / `hf cache` / `same repo as` / `draft for`），
   全源 unloaded 模型在路由自动加载下可选；`LLAMA_BASE_URL` / `LLAMA_API_KEY` 仅环境变量配置时
   也能刷新目录；`context_length` 作为训练上下文回退。

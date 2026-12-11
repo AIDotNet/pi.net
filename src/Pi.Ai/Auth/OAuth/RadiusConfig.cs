@@ -25,12 +25,45 @@ public sealed record RadiusGatewayModel
     public required long MaxTokens { get; init; }
 }
 
+/// <summary>Radius 网关决策模型条目。对应 TS <c>RadiusGatewayClassifierModel</c>。</summary>
+public sealed record RadiusGatewayClassifierModel
+{
+    public required string Id { get; init; }
+
+    public required string Name { get; init; }
+
+    public required IReadOnlyList<string> Input { get; init; }
+
+    public required ModelCostRates Cost { get; init; }
+
+    public required long ContextWindow { get; init; }
+}
+
+/// <summary>Radius 网关图片模型条目。对应 TS <c>RadiusGatewayImageModel</c>。</summary>
+public sealed record RadiusGatewayImageModel
+{
+    public required string Id { get; init; }
+
+    public required string Name { get; init; }
+
+    public required IReadOnlyList<string> Input { get; init; }
+
+    public required IReadOnlyList<string> Output { get; init; }
+
+    public required ModelCostRates Cost { get; init; }
+}
+
 /// <summary>Radius 网关配置。对应 TS <c>RadiusGatewayConfig</c>。</summary>
 public sealed record RadiusGatewayConfig
 {
     public required string BaseUrl { get; init; }
 
     public required IReadOnlyList<RadiusGatewayModel> Models { get; init; }
+
+    /// <summary>上游 1.7.0：网关用 <c>decision</c>（不是 <c>classifiers</c>）承载决策模型。</summary>
+    public IReadOnlyList<RadiusGatewayClassifierModel> Decision { get; init; } = [];
+
+    public IReadOnlyList<RadiusGatewayImageModel> Images { get; init; } = [];
 }
 
 /// <summary>
@@ -96,8 +129,66 @@ public static class RadiusConfig
                 MaxTokens = (long)(item.Num("maxTokens") ?? 0),
             });
         }
-        return new RadiusGatewayConfig { BaseUrl = baseUrl, Models = parsed };
+        var decision = new List<RadiusGatewayClassifierModel>();
+        if (config["decision"] is JsonArray decisionArray)
+        {
+            foreach (var node in decisionArray)
+            {
+                if (node is not JsonObject item || !IsGatewayClassifier(item)) continue;
+                decision.Add(new RadiusGatewayClassifierModel
+                {
+                    Id = item.Str("id")!,
+                    Name = item.Str("name")!,
+                    Input = ParseModalities((JsonArray)item["input"]!),
+                    Cost = ParseCost(item.Obj("cost")!),
+                    ContextWindow = (long)(item.Num("contextWindow") ?? 0),
+                });
+            }
+        }
+
+        var images = new List<RadiusGatewayImageModel>();
+        if (config["images"] is JsonArray imageArray)
+        {
+            foreach (var node in imageArray)
+            {
+                if (node is not JsonObject item || !IsGatewayImage(item)) continue;
+                images.Add(new RadiusGatewayImageModel
+                {
+                    Id = item.Str("id")!,
+                    Name = item.Str("name")!,
+                    Input = ParseModalities((JsonArray)item["input"]!),
+                    Output = ParseModalities((JsonArray)item["output"]!),
+                    Cost = ParseCost(item.Obj("cost")!),
+                });
+            }
+        }
+
+        return new RadiusGatewayConfig
+        {
+            BaseUrl = baseUrl, Models = parsed, Decision = decision, Images = images,
+        };
     }
+
+    private static bool IsGatewayClassifier(JsonObject value)
+        => value.Str("id") is not null && value.Str("name") is not null
+            && value["input"] is JsonArray && value.Obj("cost") is not null
+            && value.Num("contextWindow") is not null;
+
+    private static bool IsGatewayImage(JsonObject value)
+        => value.Str("id") is not null && value.Str("name") is not null
+            && value["input"] is JsonArray && value["output"] is JsonArray output
+            && output.OfType<JsonValue>().Any(v => v.TryGetValue<string>(out var s) && s == "image")
+            && value.Obj("cost") is not null;
+
+    private static IReadOnlyList<string> ParseModalities(JsonArray values)
+        => values.OfType<JsonValue>()
+            .Select(v => v.TryGetValue<string>(out var s) ? s : "")
+            .Where(s => s is "text" or "image")
+            .ToList();
+
+    private static ModelCostRates ParseCost(JsonObject cost)
+        => new(cost.Num("input") ?? 0, cost.Num("output") ?? 0,
+            cost.Num("cache_read"), cost.Num("cache_write"));
 
     /// <summary>从凭据扩展字段取网关配置。对应 TS <c>getRadiusCredentialConfig</c>。</summary>
     public static RadiusGatewayConfig? GetCredentialConfig(Credential.OAuth? credential)

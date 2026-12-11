@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Pi.Ai.Auth;
 using Pi.Ai.Auth.OAuth;
 using Pi.Ai.Models;
@@ -240,6 +241,35 @@ public class RadiusRefreshTests
     {
         // 钩子存在才能被 ProviderComposer 接进 store 支撑的刷新链（本收口的前提）。
         Assert.NotNull(CreateProvider().RefreshModels);
+    }
+
+    [Fact]
+    public async Task RefreshModels_IncludesDecisionAndImageModels()
+    {
+        // 上游 5c0917b7a：网关用 decision（不是 classifiers），并把图片/决策模型进全类别目录。
+        var body = """
+            {"baseUrl":"https://api.example.test",
+             "models":[{"id":"gw-x","name":"GW X","reasoning":true,"input":["text"],
+               "cost":{"input":3,"output":4},"contextWindow":200000,"maxTokens":8192}],
+             "decision":[{"id":"dec-x","name":"Decision X","input":["text","image"],
+               "cost":{"input":1,"output":2},"contextWindow":32768}],
+             "images":[{"id":"img-x","name":"Image X","input":["text"],"output":["image"],
+               "cost":{"input":1,"output":2}}]}
+            """;
+        var provider = CreateProvider(handler: new StubConfigHandler(body));
+        var oauth = new Credential.OAuth("refresh", "oauth-access", long.MaxValue);
+        var (context, published) = Context(credential: oauth, allowNetwork: true);
+        await provider.RefreshModels!(context);
+        published[^1].Update!();
+
+        Assert.Equal(["gw-x"], provider.GetModels().Select(model => model.Id).ToList());
+        var all = provider.GetAllModels();
+        Assert.Contains(all, model => model.Id == "dec-x" && model.Type == ModelType.Classifier
+            && model.Api == "pi-decision");
+        Assert.Contains(all, model => model.Id == "img-x" && model.Type == ModelType.Image
+            && model.Api == "pi-image");
+        Assert.IsAssignableFrom<IImagesProvider>(provider);
+        Assert.IsAssignableFrom<IClassifierProvider>(provider);
     }
 
     /// <summary><c>/v1/config</c> 的桩：返回固定正文并记录请求。</summary>

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Pi.Ai.Auth.OAuth;
 using Pi.Ai.Models;
 using Pi.Ai.Utils;
 using Pi.Ai.Types;
@@ -195,8 +196,174 @@ public static class PiImage
             ?? throw new InvalidOperationException("pi-image returned an unexpected response"),
     };
 
-    public static Task<ClassifierResult> ClassifyAsync(
-        ModelSpec model, ClassifierContext context, ClassifierOptions? options,
+    /// <summary>
+    /// 上游 1.7.0：pi-image 的图片生成（<c>POST &lt;baseUrl&gt;/image</c>）。
+    /// 线格式：<c>{ model, context: { input }, options? }</c> → <c>{ output, usage?, responseId? }</c>。
+    /// </summary>
+    public static async Task<AssistantImages> GenerateImages(
+        ModelSpec model, ImagesContext context, ImagesOptions? options,
         System.Net.Http.HttpClient? httpClient = null, CancellationToken cancellationToken = default)
-        => SystemOne.ClassifyAsync(Transport, model, context, options, httpClient, cancellationToken);
+    {
+        var result = new AssistantImages
+        {
+            Api = model.Api, Provider = model.Provider, Model = model.Id, Output = [],
+        };
+        try
+        {
+            if (model.Api != ApiName) throw new InvalidOperationException($"Unsupported image API: {model.Api}");
+            if (context.Input.Any(block => block is ImageContent) && !model.Input.Contains("image"))
+            {
+                throw new InvalidOperationException($"{ApiName} model {model.Id} does not support image input");
+            }
+
+            var input = new JsonArray();
+            foreach (var block in context.Input)
+            {
+                switch (block)
+                {
+                    case TextContent text:
+                        input.Add(new JsonObject { ["type"] = "text", ["text"] = text.Text });
+                        break;
+                    case ImageContent image:
+                        input.Add(new JsonObject
+                        {
+                            ["type"] = "image", ["data"] = image.Data, ["mimeType"] = image.MimeType,
+                        });
+                        break;
+                }
+            }
+
+            var wireOptions = new JsonObject();
+            if (!string.IsNullOrEmpty(options?.AspectRatio)) wireOptions["aspectRatio"] = options!.AspectRatio;
+            if (!string.IsNullOrEmpty(options?.Size)) wireOptions["size"] = options!.Size;
+            if (!string.IsNullOrEmpty(options?.SessionId)) wireOptions["sessionId"] = options!.SessionId;
+            if (options?.Metadata is { } metadata) wireOptions["metadata"] = metadata.DeepClone();
+
+            var payload = new JsonObject
+            {
+                ["model"] = model.Id,
+                ["context"] = new JsonObject { ["input"] = input },
+            };
+            if (wireOptions.Count > 0) payload["options"] = wireOptions;
+            if (options?.OnPayload is { } onPayload)
+            {
+                payload = await onPayload(payload, model).ConfigureAwait(false) ?? payload;
+            }
+
+            var apiKey = options?.ApiKey;
+            if (string.IsNullOrEmpty(apiKey))
+            {
+                throw new InvalidOperationException($"No API key for provider: {model.Provider}");
+            }
+
+            var headers = new Dictionary<string, string?>
+            {
+                ["authorization"] = $"Bearer {apiKey}",
+            };
+            if (model.Extra?["headers"] is JsonObject modelHeaders)
+            {
+                foreach (var (key, value) in modelHeaders)
+                {
+                    headers[key] = value is JsonValue { } primitive && primitive.TryGetValue<string>(out var text)
+                        ? text : null;
+                }
+            }
+            if (options?.Headers is { } optionHeaders)
+            {
+                foreach (var (key, value) in optionHeaders) headers[key] = value;
+            }
+
+            var signal = options?.Signal ?? default;
+            var client = httpClient ?? OAuthHttp.Shared;
+            var response = await ProviderRetry.RetryAsync(async () =>
+            {
+                using var perCallCts = CancellationTokenSource.CreateLinkedTokenSource(signal, cancellationToken);
+                if (options?.TimeoutMs is { } timeout) perCallCts.CancelAfter(timeout);
+                using var request = new System.Net.Http.HttpRequestMessage(
+                    System.Net.Http.HttpMethod.Post, $"{model.BaseUrl.TrimEnd('/')}/image")
+                {
+                    Content = new System.Net.Http.StringContent(payload.ToJsonString(),
+                        System.Text.Encoding.UTF8, "application/json"),
+                };
+                foreach (var (key, value) in headers)
+                {
+                    if (value is not null) request.Headers.TryAddWithoutValidation(key, value);
+                }
+                var httpResponse = await client.SendAsync(request, perCallCts.Token).ConfigureAwait(false);
+                if (!httpResponse.IsSuccessStatusCode)
+                {
+                    var errorBody = await httpResponse.Content.ReadAsStringAsync(perCallCts.Token)
+                        .ConfigureAwait(false);
+                    throw new ProviderHttpException(
+                        (int)httpResponse.StatusCode, errorBody,
+                        headers: httpResponse.Headers.ToDictionary(
+                            kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase));
+                }
+                return httpResponse;
+            }, new ProviderRetryOptions
+            {
+                MaxRetries = options?.MaxRetries,
+                MaxRetryDelayMs = options?.MaxRetryDelayMs,
+                Signal = signal,
+            }).ConfigureAwait(false);
+
+            if (options?.OnResponse is { } onResponse)
+            {
+                await onResponse(new ProviderResponse
+                {
+                    Status = (int)response.StatusCode,
+                    Headers = response.Headers.ToDictionary(
+                        kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase),
+                }, model).ConfigureAwait(false);
+            }
+
+            var body = JsonNode.Parse(
+                await response.Content.ReadAsStringAsync(signal).ConfigureAwait(false)) as JsonObject
+                ?? throw new InvalidOperationException("pi-image returned an unexpected response");
+            if (body["error"] is JsonObject error && error.Str("message") is { } message)
+            {
+                throw new InvalidOperationException(message);
+            }
+            if (body["output"] is not JsonArray blocks)
+            {
+                throw new InvalidOperationException("pi-image returned an unexpected response");
+            }
+
+            var content = new List<ContentBlock>();
+            foreach (var item in blocks)
+            {
+                if (item is not JsonObject block) continue;
+                switch (block.Str("type"))
+                {
+                    case "text":
+                        if (block.Str("text") is { } text) content.Add(new TextContent(text));
+                        break;
+                    case "image":
+                        if (block.Str("data") is { } data && block.Str("mimeType") is { } mimeType)
+                        {
+                            content.Add(new ImageContent(data, mimeType));
+                        }
+                        break;
+                }
+            }
+
+            return result with
+            {
+                Output = content,
+                ResponseId = body.Str("responseId"),
+                Usage = SystemOne.ParseUsage(body["usage"], model),
+            };
+        }
+        catch (Exception error)
+        {
+            return result with
+            {
+                Output = [],
+                StopReason = options is { Signal.IsCancellationRequested: true }
+                    ? ImagesStopReason.Aborted
+                    : ImagesStopReason.Error,
+                ErrorMessage = ProviderError.Format(ProviderError.Normalize(error)),
+            };
+        }
+    }
 }

@@ -13,7 +13,7 @@ namespace Pi.Ai.Providers;
 /// <para>刷新经 ModelsStore 管道做事务化持久化（TS <c>context.publish</c>）：启动时从存储快照恢复、
 /// legacy 凭据缓存导入落库、网络刷新写回，见 <see cref="RefreshModels"/>。</para>
 /// </summary>
-public sealed class RadiusProvider : IProvider
+public sealed class RadiusProvider : IProvider, IImagesProvider, IClassifierProvider
 {
     private readonly IReadOnlyList<ModelSpec> _baseline;
 
@@ -31,10 +31,7 @@ public sealed class RadiusProvider : IProvider
         Gateway = RadiusConfig.NormalizeGatewayUrl(gateway ?? RadiusConfig.DefaultRadiusGateway);
         HttpClient = httpClient;
         _baseline = Gateway == RadiusConfig.NormalizeGatewayUrl(RadiusConfig.DefaultRadiusGateway)
-            ? BuiltinCatalog.All("radius")
-                .Where(model => model.Type == ModelType.Chat)
-                .Select(model => model with { Provider = id })
-                .ToList()
+            ? BuiltinCatalog.All("radius").Select(model => model with { Provider = id }).ToList()
             : [];
     }
 
@@ -56,8 +53,12 @@ public sealed class RadiusProvider : IProvider
             new RadiusOAuth.Options(Name, Gateway), HttpClient)),
     };
 
-    /// <summary>当前生效的模型目录。对应 TS <c>getModels: () => dynamicModels ?? baselineModels</c>。</summary>
-    public IReadOnlyList<ModelSpec> GetModels() => ResolveModels(_baseline, _dynamic);
+    /// <summary>当前生效的 chat 模型目录。对应 TS <c>getModels</c> 的 chat 过滤。</summary>
+    public IReadOnlyList<ModelSpec> GetModels()
+        => ResolveModels(_baseline, _dynamic).Where(model => model.Type == ModelType.Chat).ToList();
+
+    /// <summary>当前生效的全类别目录。对应 TS <c>getAllModels</c>。</summary>
+    public IReadOnlyList<ModelSpec> GetAllModels() => ResolveModels(_baseline, _dynamic);
 
     /// <summary>
     /// 对应 TS <c>getModels: () => dynamicModels ?? baselineModels</c>：网关目录**替换**随包基线目录，
@@ -98,7 +99,7 @@ public sealed class RadiusProvider : IProvider
         }
         else if (oauth is not null)
         {
-            var legacy = RadiusProviderConfig.Models(Id, oauth);
+            var legacy = RadiusProviderConfig.All(Id, oauth);
             if (legacy.Count > 0)
             {
                 var applied = await context.Publish(new ModelsPublication
@@ -115,7 +116,7 @@ public sealed class RadiusProvider : IProvider
         var config = await RadiusProviderConfig.LoadGatewayConfigAsync(Gateway, apiKey, HttpClient, context.Signal)
             .ConfigureAwait(false);
         if (context.Signal.IsCancellationRequested) return;
-        var refreshed = RadiusProviderConfig.ModelsFromConfig(Id, config);
+        var refreshed = RadiusProviderConfig.AllFromConfig(Id, config);
         await context.Publish(new ModelsPublication
         {
             Persist = new ModelsStoreEntry { Models = refreshed, CheckedAt = NowMs() },
@@ -133,6 +134,16 @@ public sealed class RadiusProvider : IProvider
     public IAssistantMessageEventStream StreamSimple(ModelSpec model, IReadOnlyList<ChatMessage> context,
         IReadOnlyDictionary<string, object?>? options = null)
         => LazyApis.PiMessagesApi().StreamSimple(model, new TranscriptContext(context), options);
+
+    /// <summary>上游 1.7.0：<c>pi-image</c> 图片生成（网关 /image 端点）。</summary>
+    public Task<AssistantImages> GenerateImagesAsync(ModelSpec model, ImagesContext context,
+        ImagesOptions? options, CancellationToken cancellationToken)
+        => PiImage.GenerateImages(model, context, options, HttpClient, cancellationToken);
+
+    /// <summary>上游 1.6.1：<c>pi-decision</c> 结构化分类（网关 /decision 端点）。</summary>
+    public Task<ClassifierResult> ClassifyAsync(ModelSpec model, ClassifierContext context,
+        ClassifierOptions? options, CancellationToken cancellationToken)
+        => PiDecision.ClassifyAsync(model, context, options, HttpClient, cancellationToken);
 }
 
 /// <summary>radiusProvider 的选项。对应 TS <c>RadiusProviderOptions</c>（providers/radius.ts）。</summary>

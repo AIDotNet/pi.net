@@ -57,7 +57,8 @@ public class ModelCatalogTests
         // 未发布批：GPT-6.2 Astra/Sol 在 openai/azure/openai-codex 各 2 条（+6）、
         // Qwen Token Plan Team 去掉 2 个 deprecated（-4）并补 qwen4-max-preview（+2）、
         // Individual 补 deepseek-v4.1-flash/1017 与 qwen4-max-preview（+6）→ 1740。
-        Assert.Equal(1750, total);
+        // v1.9.0 审计补漏：Ant Ling 退役 Ling/Ring 2.6（-3）与 Together 弃用模型（-2）。
+        Assert.Equal(1745, total);
     }
 
     /// <summary>
@@ -90,7 +91,8 @@ public class ModelCatalogTests
         // chat 桶 1602 → 1598：openrouter 的 openai-completions 组净减 16（+10 / -26），
         // 其余 provider 净增 12。总量反而涨了 2——image / classifier 桶加得更多。
         // 1.5.2 新增 12 个 chat 模型 → 1610；未发布批 +10 → 1620。
-        Assert.Equal(1617, total);
+        // v1.9.0 审计补漏同上（-5 chat 条目）。
+        Assert.Equal(1612, total);
     }
 
     /// <summary>
@@ -138,7 +140,7 @@ public class ModelCatalogTests
     {
         // #7989：CN 端点上的 Individual provider，模型来自 cn 目录 ∩ Individual allowlist。
         var individualCn = ModelCatalog.LoadFromResource("qwen-token-plan-individual-cn");
-        // 未发布批把 Individual 扩到 13 条（deepseek-v4.1-flash/1017 + qwen4-max-preview）。
+        // 未发布批把 Individual 扩到 13 条（deepseek-v4.1-flash/1017 + qwen4-max）。
         Assert.Equal(13, individualCn.ChatModels.Count);
         Assert.Equal("qwen-token-plan-individual-cn", individualCn.Provider);
         Assert.All(individualCn.ChatModels.Values, m => Assert.Equal("qwen-token-plan-individual-cn", m.Provider));
@@ -437,5 +439,74 @@ public class ModelCatalogTests
         var groups = Assert.IsType<System.Text.Json.Nodes.JsonObject>(parsed);
         var catalog = ModelCatalog.Load("p", groups);
         Assert.Null(catalog.ChatModels["m1"].InputLimits);
+    }
+
+    /// <summary>v1.9.0 审计补漏：目录数据驱动的 6 项 published 变更必须真正落到静态目录。</summary>
+    [Fact]
+    public void V190CatalogDrivenFixesAreApplied()
+    {
+        // #12653 Groq 不对工具调用做约束解码 → 不发 strict schema。
+        var groq = All.GetBuiltinModel("groq", "openai/gpt-oss-120b");
+        Assert.NotNull(groq);
+        Assert.False(groq.Compat?.Bool("supportsStrictMode"));
+
+        // #12658 Flash 就地保留 system 消息，V4 Pro 不保留（旧目录把 flag 放反）。
+        Assert.True(All.GetBuiltinModel("deepseek", "deepseek-flash")?.Compat?.Bool("supportsMidConvoSystemMessages"));
+        Assert.False(All.GetBuiltinModel("deepseek", "deepseek-v4-pro")?.Compat?.Bool("supportsMidConvoSystemMessages") ?? false);
+
+        // #12552 Individual 的 CN 端点共用 allowlist：退役的 preview 必须换成 GA。
+        Assert.NotNull(All.GetBuiltinModel("qwen-token-plan-individual-cn", "qwen4-max"));
+        Assert.Null(All.GetBuiltinModel("qwen-token-plan-individual-cn", "qwen4-max-preview"));
+
+        // Together 已弃用的两个模型（连 reasoning-effort 覆盖一起）从目录消失。
+        Assert.Null(All.GetBuiltinModel("together", "openai/gpt-oss-120b"));
+        Assert.Null(All.GetBuiltinModel("together", "deepseek-ai/DeepSeek-V4-Pro-0813"));
+
+        // #12201 Ant Ling 退役 Ling/Ring 2.6，改用 deepseek thinking 形态。
+        Assert.Null(All.GetBuiltinModel("ant-ling", "Ling-2.6-flash"));
+        Assert.Null(All.GetBuiltinModel("ant-ling", "Ring-2.6-1T"));
+        Assert.Equal("deepseek",
+            All.GetBuiltinModel("ant-ling", "Ling-3.1-flash")?.Compat?.Str("thinkingFormat"));
+
+        // #12489 Claude Opus/Sonnet 5.5 不接受 thinking off，各宿主目录都要有显式 null。
+        foreach (var (provider, id) in new[]
+                 {
+                     ("github-copilot", "claude-sonnet-5.5"),
+                     ("cloudflare-ai-gateway", "claude-sonnet-5-5"),
+                     ("vercel-ai-gateway", "anthropic/claude-opus-5.5"),
+                     ("amazon-bedrock", "us.anthropic.claude-opus-5-5"),
+                 })
+        {
+            var model = All.GetBuiltinModel(provider, id);
+            Assert.NotNull(model);
+            Assert.True(model.ThinkingLevelMap?.Has("off"));
+            Assert.Null(model.ThinkingLevelMap?["off"]);
+        }
+
+        // #12484 OpenCode Zen 的 Jev 1.13 支持图片、64K 上下文。
+        var jev = ModelCatalog.LoadFromResource("opencode").ClassifierModels["jev-1.13"];
+        Assert.Contains("image", jev.Input);
+        Assert.Equal(65536, jev.ContextWindow);
+
+        // #12194 Workers AI 指定模型需要非空 assistant content。
+        Assert.True(All.GetBuiltinModel("cloudflare-workers-ai", "@cf/openai/gpt-oss-120b")
+            ?.Compat?.Bool("requiresNonNullAssistantContent"));
+
+        // #12551 Bedrock GLM 5.3 带 models.dev 的 effort 映射，走扁平 reasoning_effort。
+        Assert.Equal("high", All.GetBuiltinModel("amazon-bedrock", "global.zai.glm-5.3")
+            ?.ThinkingLevelMap?["high"]);
+
+        // #12316 Copilot Claude：mid-convo effort/tool 变化 + 缓存生命周期。
+        var claude = All.GetBuiltinModel("github-copilot", "claude-opus-5.5");
+        Assert.NotNull(claude);
+        Assert.True(claude.Compat?.Bool("supportsMidConvoEffort"));
+        Assert.True(claude.Compat?.Bool("supportsMidConvoToolChanges"));
+        var cache = Assert.IsType<System.Text.Json.Nodes.JsonObject>(claude.Extra?["promptCache"]);
+        Assert.Equal(300, cache["short"]?.GetValue<int>());
+        Assert.Equal(3600, cache["long"]?.GetValue<int>());
+
+        // #12316 Copilot GPT-6：configuration_update 保缓存；指定模型接受 mid-convo 文本。
+        Assert.True(All.GetBuiltinModel("github-copilot", "gpt-6-luna")?.Compat?.Bool("supportsMidConvoEffort"));
+        Assert.True(All.GetBuiltinModel("github-copilot", "gpt-5.3-codex")?.Compat?.Bool("supportsMidConvoSystemMessages"));
     }
 }

@@ -4,7 +4,26 @@
 [migration-plan.md](./migration-plan.md) 与 [porting-status.md](./porting-status.md)
 保留历史阶段说明；其汇总快照早于当前代码，不应用来推断当前完成度。
 
-## 当前口径（2026-11-23，对齐上游 v1.6.0）
+## 当前口径（2026-12-11，对齐上游 v1.9.0）
+
+- **上游目标版本：`v1.9.0`**（tag `1a6ac0bd5`，2026-12-09，远端 tag 列表确认其上无更高正式版）。
+  `v1.6.0..v1.9.0` 共 3803 个提交；`packages/*/CHANGELOG.md` 的 1.6.1/1.7.0/1.8.0/1.9.0
+  共 **469 条** published 变更，逐条处置见 [v1.9.0-disposition.md](./v1.9.0-disposition.md)：
+  **已移植 240 / ➖ 不适用 229 / 待移植 0**。
+- **端口版本：`1.9.0`**（`Directory.Build.props` 的 `<Version>` 为唯一来源，
+  `src/Pi.CodingAgent/Assets/package.json` 与 CLI `--version` 同步）。
+- **审计补漏（2026-12-11）**：在台账清零后做目录数据 differential 复核，又定位并真实移植
+  published 缺口：Bedrock `supportsReasoningReplay` 行为与 schema/docs、Groq strict 工具开关、
+  DeepSeek mid-convo 旗标放错模型、Qwen Token Plan Individual CN 退役模型、Together 退役模型、
+  Copilot 缓存 compat、Ant Ling 退役模型与 thinking 形态、Claude 5.5 thinking-off 目录、
+  OpenCode Jev 1.13 图片/64K、Radius decision/images 目录与 pi-image 生成实现、Bedrock 扁平
+  `reasoning_effort`、Workers AI `requiresNonNullAssistantContent`、CLI `--agent-dir`。
+  每项都有代码 + 测试（含反向验证）钉住；`docs/usage/models-configuration.md` 与
+  `models.schema.json` 已重生成。
+- **验证口径**：单 TFM（net8.0/net9.0/net10.0）Release 构建 0 警告；`gate-tests.sh Release`
+  11 工程全绿；`Pi.Tui.Tests` 24002、`Pi.Env.Tests` 51 通过 4 跳过单独运行。
+
+## 历史口径（2026-11-23，对齐上游 v1.6.0）
 
 - **上游目标版本：`v1.6.0`**（tag `faac58588`，2026-11-20）。`v1.5.2..v1.6.0` 共 **368 个提交**，
   其中触及端口 12 个已迁移 package 的 **125 个**；`apps/p2`/`apps/p3` 的 241 个提交按既定范围不收。

@@ -31,11 +31,60 @@ public static class RadiusProviderConfig
                 : ThinkingLevelMapFromBudgets(model.ThinkingLevelMap),
         }).ToList();
 
+    /// <summary>
+    /// 上游 1.7.0：网关 <c>decision</c> 条目 → <c>pi-decision</c> 分类模型。
+    /// 对应 TS <c>getRadiusClassifierModelsFromConfig</c>。
+    /// </summary>
+    public static IReadOnlyList<ModelSpec> ClassifiersFromConfig(string providerId, RadiusGatewayConfig config)
+        => config.Decision.Select(model => new ModelSpec
+        {
+            Id = model.Id,
+            Name = model.Name,
+            Api = "pi-decision",
+            Provider = providerId,
+            BaseUrl = config.BaseUrl,
+            Input = model.Input,
+            Cost = model.Cost,
+            ContextWindow = model.ContextWindow,
+            Type = ModelType.Classifier,
+        }).ToList();
+
+    /// <summary>
+    /// 上游 1.7.0：网关 <c>images</c> 条目 → <c>pi-image</c> 图片模型。
+    /// 对应 TS <c>getRadiusImageModelsFromConfig</c>。
+    /// </summary>
+    public static IReadOnlyList<ModelSpec> ImagesFromConfig(string providerId, RadiusGatewayConfig config)
+        => config.Images.Select(model => new ModelSpec
+        {
+            Id = model.Id,
+            Name = model.Name,
+            Api = "pi-image",
+            Provider = providerId,
+            BaseUrl = config.BaseUrl,
+            Input = model.Input,
+            Cost = model.Cost,
+            Type = ModelType.Image,
+            Extra = new JsonObject { ["output"] = new JsonArray([.. model.Output.Select(o => (JsonNode)o)]) },
+        }).ToList();
+
+    /// <summary>全类别目录。对应 TS <c>getRadiusAllModelsFromConfig</c>。</summary>
+    public static IReadOnlyList<ModelSpec> AllFromConfig(string providerId, RadiusGatewayConfig config)
+        => [.. ModelsFromConfig(providerId, config),
+            .. ClassifiersFromConfig(providerId, config),
+            .. ImagesFromConfig(providerId, config)];
+
     /// <summary>从凭据扩展字段取网关模型。对应 TS <c>getRadiusModels</c>。</summary>
     public static IReadOnlyList<ModelSpec> Models(string providerId, Credential.OAuth? credential)
     {
         var config = RadiusConfig.GetCredentialConfig(credential);
         return config is null ? [] : ModelsFromConfig(providerId, config);
+    }
+
+    /// <summary>从凭据扩展字段取全类别网关模型。</summary>
+    public static IReadOnlyList<ModelSpec> All(string providerId, Credential.OAuth? credential)
+    {
+        var config = RadiusConfig.GetCredentialConfig(credential);
+        return config is null ? [] : AllFromConfig(providerId, config);
     }
 
     /// <summary>

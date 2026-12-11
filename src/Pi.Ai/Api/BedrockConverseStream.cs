@@ -594,8 +594,9 @@ public static class BedrockConverseStream
     /// <summary>思考扩展字段（adaptive/budget、display、block binding、interleaved beta、GovCloud、OpenAI GPT）。对应 TS <c>buildAdditionalModelRequestFields</c>。</summary>
     public static JsonObject? BuildAdditionalModelRequestFields(ModelSpec model, BedrockOptions? options)
     {
-        if (string.IsNullOrEmpty(options?.Reasoning) || !model.Reasoning) return null;
+        if (options is null || !model.Reasoning) return null;
 
+        if (IsAnthropicClaudeModel(model) && string.IsNullOrEmpty(options.Reasoning)) return null;
         if (IsAnthropicClaudeModel(model))
         {
             return BuildClaudeAdditionalModelRequestFields(model, options);
@@ -606,6 +607,7 @@ public static class BedrockConverseStream
         // gpt-oss 必须先判。
         var reasoning = options.Reasoning!;
         var candidates = GetModelMatchCandidates(model.Id, model.Name);
+        if (string.IsNullOrEmpty(options.Reasoning)) return null;
 
         if (candidates.Any(candidate => candidate.Contains("gpt-oss", StringComparison.Ordinal)))
         {
@@ -627,7 +629,12 @@ public static class BedrockConverseStream
                 : new JsonObject { ["reasoning"] = new JsonObject { ["effort"] = effort } };
         }
 
-        return null;
+        // 上游 #12551：Kimi K3 / GLM 5.3 等家族用扁平 reasoning_effort；Converse 不校验，
+        // 只有 thinkingLevelMap 显式映射的档位才发（含 off -> "none"）。
+        var flat = model.ThinkingLevelMap?[options.Reasoning!];
+        return flat is { Length: > 0 }
+            ? new JsonObject { ["reasoning_effort"] = flat }
+            : null;
     }
 
     /// <summary>Anthropic Claude 在 Bedrock 上的 thinking 扩展字段。对应 TS <c>buildAdditionalModelRequestFields</c> 的 Claude 分支。</summary>
@@ -819,6 +826,10 @@ public static class BedrockConverseStream
             Transcript.WithoutInitialSystemMessage(context.Messages), model,
             (id, _, _) => NormalizeToolCallId(id));
         var supportsSignature = IsAnthropicClaudeModel(model);
+        // 上游 compat.supportsReasoningReplay（默认 true）：false 时不把早期 reasoning 发回模型。
+        // Kimi K3 在 Bedrock Converse 上带早期 reasoning 会 InternalServerException。
+        var supportsReasoningReplay = model.Compat?["supportsReasoningReplay"] is not JsonValue replayValue
+            || !replayValue.TryGetValue<bool>(out var replayFlag) || replayFlag;
 
         for (var i = 0; i < transformedMessages.Count; i++)
         {
@@ -874,6 +885,7 @@ public static class BedrockConverseStream
                                 break;
                             case ThinkingContent thinking:
                             {
+                                if (!supportsReasoningReplay) break;
                                 // 加密 reasoning 不透明：以 redactedContent 原样重放。
                                 if (thinking.Redacted == true)
                                 {

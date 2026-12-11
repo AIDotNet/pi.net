@@ -93,6 +93,7 @@ public sealed class Args
 
     public string? Fork { get; set; }
 
+    public string? AgentDir { get; set; }
     public string? SessionDir { get; set; }
 
     public List<string>? Models { get; set; }
@@ -306,6 +307,10 @@ public static class CliArgs
             else if (arg == "--fork" && i + 1 < args.Count)
             {
                 result.Fork = args[++i];
+            }
+            else if (arg == "--agent-dir" && i + 1 < args.Count)
+            {
+                result.AgentDir = args[++i];
             }
             else if (arg == "--session-dir" && i + 1 < args.Count)
             {
@@ -552,6 +557,7 @@ public static class CliArgs
               --session <path|id>            Use specific session file or partial UUID
               --session-id <id>              Use exact project session ID, creating it if missing
               --fork <path|id>               Fork specific session file or partial UUID into a new session
+              --agent-dir <dir>              Config directory (same as {{Config.EnvAgentDir}})
               --session-dir <dir>            Directory for session storage and lookup
               --no-session                   Don't save session (ephemeral)
               --name, -n <name>              Set session display name

@@ -258,6 +258,60 @@ public class BedrockTests
     }
 
     [Fact]
+    public void ConvertMessagesDropsReasoningWhenReplayDisabled()
+    {
+        // 上游 f81d4bfda：supportsReasoningReplay=false 时早期 thinking（含 redacted）不发回。
+        var model = new ModelSpec
+        {
+            Id = "us.moonshotai.kimi-k3", Name = "Kimi K3", Api = "bedrock-converse-stream",
+            Provider = "amazon-bedrock", BaseUrl = "https://bedrock-runtime.us-east-1.amazonaws.com",
+            Reasoning = true, ContextWindow = 200_000, MaxTokens = 8192,
+            Compat = new JsonObject { ["supportsReasoningReplay"] = false },
+        };
+        var context = new TranscriptContext(
+        [
+            new UserMessage([new TextContent("hi")], 1),
+            new AssistantMessage(
+            [
+                new ThinkingContent("thought") { Signature = "sig" },
+                new ThinkingContent("redacted") { Redacted = true, Signature = "cmVkYWN0ZWQ=" },
+                new TextContent("answer"),
+            ], StopReason.Stop, Api: "bedrock-converse-stream",
+                Provider: "amazon-bedrock", Model: model.Id),
+        ]);
+        var messages = BedrockConverseStream.ConvertMessages(context, model, "none", null);
+        var parts = (JsonArray)((JsonObject)messages[1]!)["content"]!;
+        Assert.DoesNotContain(parts, part => ((JsonObject)part!).ContainsKey("reasoningContent"));
+        Assert.Contains(parts, part => ((JsonObject)part!).ContainsKey("text"));
+    }
+
+    [Fact]
+    public void ConvertMessagesReplaysReasoningWhenReplayEnabled()
+    {
+        // 反向验证：同一消息在默认/显式 true 下仍重放，证明上面的断言钉住的是 flag 行为。
+        var model = new ModelSpec
+        {
+            Id = "openai.gpt-6-luna", Name = "GPT", Api = "bedrock-converse-stream",
+            Provider = "amazon-bedrock", BaseUrl = "https://bedrock-runtime.us-east-1.amazonaws.com",
+            Reasoning = true,
+            Compat = new JsonObject { ["supportsReasoningReplay"] = true },
+        };
+        var context = new TranscriptContext(
+        [
+            new UserMessage([new TextContent("hi")], 1),
+            new AssistantMessage(
+            [
+                new ThinkingContent("thought") { Signature = "sig" },
+                new TextContent("answer"),
+            ], StopReason.Stop, Api: "bedrock-converse-stream",
+                Provider: "amazon-bedrock", Model: model.Id),
+        ]);
+        var messages = BedrockConverseStream.ConvertMessages(context, model, "none", null);
+        var parts = (JsonArray)((JsonObject)messages[1]!)["content"]!;
+        Assert.Contains(parts, part => ((JsonObject)part!).ContainsKey("reasoningContent"));
+    }
+
+    [Fact]
     public void ConvertMessagesDropsSignatureForNonClaude()
     {
         var gpt = new ModelSpec
@@ -452,5 +506,36 @@ public class BedrockTests
         var plain = BedrockConverseStream.FormatBedrockError(
             new InvalidOperationException("boom"));
         Assert.DoesNotContain("data-retention.html", plain);
+    }
+    [Fact]
+    public void BuildAdditionalModelRequestFieldsFlatReasoningEffort()
+    {
+        // 上游 #12551：非 Claude / 非 GPT 家族按 thinkingLevelMap 发扁平 reasoning_effort。
+        var glm = new ModelSpec
+        {
+            Id = "global.zai.glm-5.3", Name = "GLM 5.3", Api = "bedrock-converse-stream",
+            Provider = "amazon-bedrock", BaseUrl = "https://bedrock-runtime.us-east-1.amazonaws.com",
+            Reasoning = true,
+            ThinkingLevelMap = ThinkingLevelMap.FromJsonObject(new JsonObject
+            {
+                ["low"] = "low", ["medium"] = "medium", ["high"] = "high",
+                ["xhigh"] = "xhigh", ["max"] = "max",
+            }),
+        };
+        var fields = BedrockConverseStream.BuildAdditionalModelRequestFields(glm,
+            new BedrockOptions { Reasoning = "high" })!;
+        Assert.Equal("high", fields.Str("reasoning_effort"));
+        Assert.Null(fields.Obj("reasoning"));
+
+        // GLM 的 off 未映射 → 不发字段；Kimi 的 off 映射为 "none" 时会发。
+        Assert.Null(BedrockConverseStream.BuildAdditionalModelRequestFields(glm,
+            new BedrockOptions { Reasoning = "off" }));
+        var kimi = glm with
+        {
+            Id = "us.moonshotai.kimi-k3.1",
+            ThinkingLevelMap = ThinkingLevelMap.FromJsonObject(new JsonObject { ["off"] = "none" }),
+        };
+        Assert.Equal("none", BedrockConverseStream.BuildAdditionalModelRequestFields(kimi,
+            new BedrockOptions { Reasoning = "off" })!.Str("reasoning_effort"));
     }
 }

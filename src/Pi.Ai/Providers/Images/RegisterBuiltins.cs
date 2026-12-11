@@ -20,7 +20,20 @@ public static class RegisterBuiltins
             => OpenRouterImages.GenerateImages(model, context, options, cancellationToken: cancellationToken);
     }
 
+    /// <summary>上游 1.7.0：pi-image 通用图片 API（&lt;baseUrl&gt;/image）。</summary>
+    private sealed class PiImageProvider : IImagesApiProvider
+    {
+        public string Api => PiImage.ApiName;
+
+        public Task<AssistantImages> GenerateImagesAsync(ModelSpec model, ImagesContext context,
+            ImagesOptions? options, CancellationToken cancellationToken)
+            => PiImage.GenerateImages(model, context, options, cancellationToken: cancellationToken);
+    }
+
     /// <summary>注册全部内置图片 API。</summary>
     public static void RegisterAll()
-        => ImagesApiRegistry.Register(new OpenRouterImagesProvider());
+    {
+        ImagesApiRegistry.Register(new OpenRouterImagesProvider());
+        ImagesApiRegistry.Register(new PiImageProvider());
+    }
 }

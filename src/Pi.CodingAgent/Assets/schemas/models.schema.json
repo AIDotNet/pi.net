@@ -1081,6 +1081,11 @@
           "description": "Whether the exact model accepts mid-conversation tool_addition and tool_removal blocks. Requires supportsMidConvoSystemMessages.",
           "default": false
         },
+        "supportsReasoningReplay": {
+          "type": "boolean",
+          "description": "Whether the model accepts reasoning blocks from earlier assistant messages. When false, earlier reasoning is not sent back. The generated catalog disables this for Kimi K3 models, which fail on Converse when it is sent.",
+          "default": true
+        },
         "allowedFallbackModels": {
           "type": "array",
           "items": {

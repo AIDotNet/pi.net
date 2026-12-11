@@ -194,6 +194,11 @@ public static class Main
         }
 
         var parsed = CliArgs.Parse(args);
+        // 上游 1.7.0：--agent-dir 是 PI_CODING_AGENT_DIR 的命令行形式。
+        if (options.AgentDir is null && parsed.AgentDir is not null)
+        {
+            options = options with { AgentDir = Paths.NormalizePath(parsed.AgentDir) };
+        }
         if (parsed.Diagnostics.Count > 0)
         {
             foreach (var diagnostic in parsed.Diagnostics)
