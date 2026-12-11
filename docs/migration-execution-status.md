@@ -20,8 +20,16 @@
   `reasoning_effort`、Workers AI `requiresNonNullAssistantContent`、CLI `--agent-dir`。
   每项都有代码 + 测试（含反向验证）钉住；`docs/usage/models-configuration.md` 与
   `models.schema.json` 已重生成。
-- **验证口径**：单 TFM（net8.0/net9.0/net10.0）Release 构建 0 警告；`gate-tests.sh Release`
-  11 工程全绿；`Pi.Tui.Tests` 24002、`Pi.Env.Tests` 51 通过 4 跳过单独运行。
+- **验证口径（2026-12-11 复核）**：
+  - 构建：net8.0 / net9.0 / net10.0 单 TFM 覆盖 Debug+Release 全部 0 警告 0 错误。
+    net11.0 本机无法构建——SDK 仅 10.0.401（NETSDK1045），且本机网络不通、无法补装 11.x SDK；
+    CI（`ci.yml`）的 setup-dotnet 安装 11.0.x，默认多目标 `dotnet build` / `dotnet pack` 覆盖 net11。
+  - 门禁：`gate-tests.sh Release` 在 net10.0、net8.0、net9.0（无 net9 运行时，
+    `DOTNET_ROLL_FORWARD=LatestMajor` 在 net10 运行时上跑）三个配置均 11/11 工程全绿；
+    Pi.Durable.Tests 的负载敏感 flake 在重跑时通过，单独运行 625/625。
+  - 独立测试：`Pi.Tui.Tests` 24002/24002；`Pi.Env.Tests` 51 通过 4 跳过。
+  - Native AOT：net10 与 net8 两个发布目标重新 publish 成功，`verify-aot.sh` 各 52/52（29 CLI + 23 RPC）
+    JIT/AOT 对拍一致；net9.0 / net11.0 按设计只作 JIT 多目标资产，不是 AOT 发布目标。
 
 ## 历史口径（2026-11-23，对齐上游 v1.6.0）
 
