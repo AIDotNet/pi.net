@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.9.0] - 2026-12-11
+
+Aligned with upstream `pi` v1.9.0. Full migration and verification details are in
+the repository-root `CHANGELOG.md` and `docs/v1.9.0-disposition.md`.
+
 ## [1.5.2.1] - 2026-11-14
 
 Maintenance release for Native AOT support. See `CHANGELOG.md` at the repository

@@ -3,6 +3,14 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [1.9.0] - 2026-12-11
+
+Full migration of upstream `pi` v1.9.0 (`1a6ac0bd5`). All 469 published changes in
+1.6.1/1.7.0/1.8.0/1.9.0 are dispositioned in `docs/v1.9.0-disposition.md`
+(240 ported / 229 not applicable / 0 pending), with a second differential audit that
+fixed 13 catalog-data and behavior gaps. Verified on net8.0/net9.0/net10.0 and
+Native AOT (net8.0/net10.0, 52/52 JIT/AOT parity checks each).
+
 ## [Unreleased]（v1.9.0 全量迁移已完成；逐条台账见 `docs/v1.9.0-disposition.md`。）
 
 已确认上游 `v1.9.0`（`1a6ac0bd5`，2026-12-09）是当前最新正式版本（`git ls-remote --tags origin` 核对，
