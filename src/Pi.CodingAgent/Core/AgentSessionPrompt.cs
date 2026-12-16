@@ -221,7 +221,8 @@ public partial class AgentSession
         var selectedToolsBefore = _baseSystemPromptOptions.SelectedTools;
         var result = await _extensionRunner.EmitBeforeAgentStartAsync(
             trigger,
-            SystemPromptApi.ToBuildSystemPromptOptions(_baseSystemPromptOptions)).ConfigureAwait(false);
+            SystemPromptApi.ToBuildSystemPromptOptions(_baseSystemPromptOptions)
+            with { Model = PromptModel() }).ConfigureAwait(false);
 
         // 处理器可能改 event.systemPromptOptions.selectedTools，也可能调 setActiveTools()（改的是活的装载）。
         // 显式编辑优先；否则以活的装载为准，故 setActiveTools() 的结果不会被这里覆盖回去。

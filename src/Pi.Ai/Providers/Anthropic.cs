@@ -104,7 +104,8 @@ public sealed class AnthropicApiKeyAuth : IApiKeyAuth
 /// </summary>
 public static class Anthropic
 {
-    public static IProvider Provider() => ProviderFactory.Create(new CreateProviderOptions
+    public static IProvider Provider(
+        AnthropicMessages.AnthropicMessagesSettings? settings = null) => ProviderFactory.Create(new CreateProviderOptions
     {
         Id = "anthropic",
         Name = "Anthropic",
@@ -115,6 +116,6 @@ public static class Anthropic
             OAuth = new LazyOAuthAuth("Anthropic (Claude Pro/Max)", OAuthFlows.LoadAnthropic, isSubscription: true),
         },
         Models = BuiltinCatalog.All("anthropic"),
-        Api = LazyApis.AnthropicMessagesApi(),
+        Api = LazyApis.AnthropicMessagesApi(settings),
     });
 }

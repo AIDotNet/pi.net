@@ -145,7 +145,9 @@ public sealed partial class CodemodeSandbox
             this.memoryLimitBytes,
             SerializeStore(options.Store),
             this.wasm,
-            this.engine));
+            this.engine,
+            options.PendingNamespaces,
+            options.ExecutePending));
 
         bool abortNow;
         lock (this.gate)
@@ -210,6 +212,8 @@ public sealed partial class CodemodeSandbox
         private readonly object? wasm;
         private readonly ICodemodeJsEngine engine;
         private readonly CancellationToken signal;
+        private readonly IReadOnlyList<string>? pendingNamespaces;
+        private readonly Func<string, JsonNode?, CodemodeToolContext, Task<JsonNode?>>? executePending;
         private readonly List<CodemodeOutputItem> output = [];
         private readonly List<CallState> calls = [];
         private readonly Dictionary<long, PendingCall> pending = new();
@@ -229,6 +233,8 @@ public sealed partial class CodemodeSandbox
             this.wasm = options.Wasm;
             this.engine = options.Engine;
             this.signal = options.Signal;
+            this.pendingNamespaces = options.PendingNamespaces;
+            this.executePending = options.ExecutePending;
 
             // 对应 TS：Number.isFinite(timeoutMs) 才设定时器（C# 以 long.MaxValue 表示禁用）。
             if (options.TimeoutMs < long.MaxValue)
@@ -328,6 +334,7 @@ public sealed partial class CodemodeSandbox
             Wasm = options.Wasm,
             MemoryLimitBytes = options.MemoryLimitBytes,
             Store = options.Store,
+            PendingNamespaces = options.PendingNamespaces,
         };
 
         private bool IsFinished
@@ -427,15 +434,25 @@ public sealed partial class CodemodeSandbox
             try
             {
                 var tool = (isTool ? this.tools : this.globals).GetValueOrDefault(call.Name);
-                if (tool is null)
+                var args = call.Args is null ? null : JsonNode.Parse(call.Args);
+                JsonNode? value;
+                if (tool is not null)
+                {
+                    value = await tool.Execute(
+                        args, new CodemodeToolContext { Signal = pendingCall.Controller.Token }).ConfigureAwait(false);
+                }
+                else if (isTool && this.executePending is not null
+                         && CodemodeNames.PendingNamespaceOf(call.Name, this.pendingNamespaces ?? []) is not null)
+                {
+                    value = await this.executePending(
+                        call.Name, args, new CodemodeToolContext { Signal = pendingCall.Controller.Token })
+                        .ConfigureAwait(false);
+                }
+                else
                 {
                     throw new InvalidOperationException(
                         $"Unknown {(isTool ? "tool" : "global")} \"{call.Name}\"");
                 }
-
-                var args = call.Args is null ? null : JsonNode.Parse(call.Args);
-                var value = await tool.Execute(
-                    args, new CodemodeToolContext { Signal = pendingCall.Controller.Token }).ConfigureAwait(false);
                 reply = new HostToWorkerMessage.Result(
                     call.Id, true, value is null ? null : value.ToJsonString(JsonStringifyOptions));
                 status = CodemodeCallStatus.Ok;
@@ -542,7 +559,9 @@ public sealed partial class CodemodeSandbox
             long? MemoryLimitBytes,
             Dictionary<string, string> Store,
             object? Wasm,
-            ICodemodeJsEngine Engine);
+            ICodemodeJsEngine Engine,
+            IReadOnlyList<string>? PendingNamespaces,
+            Func<string, JsonNode?, CodemodeToolContext, Task<JsonNode?>>? ExecutePending);
 
         private sealed class CallState(string name)
         {

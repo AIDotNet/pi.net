@@ -24,8 +24,9 @@ public class ModelCatalogTests
 
         // chat 是缺省类型（JSON 无 type 字段）。
         Assert.Equal(ModelType.Chat, gpt55.Type);
-        // 未发布批补入 GPT-6.2 Astra/Sol → 46；1.6.1 移除退役的 gpt-5-chat-latest → 45。
-        Assert.Equal(45, openai.ChatModels.Count);
+        // 未发布批补入 GPT-6.2 Astra/Sol → 46；1.6.1 移除退役的 gpt-5-chat-latest → 45；
+        // 1.10.0 补入 GPT-6.3 Astra → 46。
+        Assert.Equal(46, openai.ChatModels.Count);
         Assert.Empty(openai.ImageModels);
         // openai-decisions 的分类模型落在独立桶里。
         Assert.Equal("openai-decisions", Assert.Single(openai.ClassifierModels.Values).Api);
@@ -58,7 +59,8 @@ public class ModelCatalogTests
         // Qwen Token Plan Team 去掉 2 个 deprecated（-4）并补 qwen4-max-preview（+2）、
         // Individual 补 deepseek-v4.1-flash/1017 与 qwen4-max-preview（+6）→ 1740。
         // v1.9.0 审计补漏：Ant Ling 退役 Ling/Ring 2.6（-3）与 Together 弃用模型（-2）。
-        Assert.Equal(1745, total);
+        // 1.10.0 补入 GPT-6.3 Astra（openai/azure/openai-codex 三条）→ 1748。
+        Assert.Equal(1748, total);
     }
 
     /// <summary>
@@ -91,8 +93,8 @@ public class ModelCatalogTests
         // chat 桶 1602 → 1598：openrouter 的 openai-completions 组净减 16（+10 / -26），
         // 其余 provider 净增 12。总量反而涨了 2——image / classifier 桶加得更多。
         // 1.5.2 新增 12 个 chat 模型 → 1610；未发布批 +10 → 1620。
-        // v1.9.0 审计补漏同上（-5 chat 条目）。
-        Assert.Equal(1612, total);
+        // v1.9.0 审计补漏同上（-5 chat 条目）；1.10.0 GPT-6.3 Astra +3 → 1615。
+        Assert.Equal(1615, total);
     }
 
     /// <summary>

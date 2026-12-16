@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Pi.Ai.Models;
+using Pi.Ai.Utils;
 using Pi.CodingAgent.Core;
 using Pi.CodingAgent.Core.Extensions;
 using Pi.CodingAgent.Extensions.Llama;
@@ -644,4 +645,54 @@ public class LlamaExtensionTests
 
         public void UpdateProgress(LlamaProgressState state) => OnUpdateProgress?.Invoke(state);
     }
+
+    /// <summary>上游 #12992：模板声明的 effort 档位恰好成为模型提供的思考档位。</summary>
+    [Fact]
+    public void ToPiModel_UsesTemplateEffortLevels()
+    {
+        var model = LlamaProvider.ToPiModel(
+            Entry("qwen3.8", "loaded", input: ["text"]), "http://127.0.0.1:8080",
+            new LlamaServerProps
+            {
+                ChatTemplate = "{% if enable_thinking %}…{% endif %}",
+                ReasoningEffortLevels = ["low", "medium", "xhigh"],
+            });
+
+        Assert.True(model.Reasoning);
+        Assert.True(model.Compat!.Bool("supportsReasoningEffort"));
+        Assert.True(model.ThinkingLevelMap!.Has("low"));
+        Assert.True(model.ThinkingLevelMap.Has("xhigh"));
+        Assert.False(model.ThinkingLevelMap.Has("minimal"));
+        Assert.Equal("medium", model.ThinkingLevelMap["medium"]);
+    }
+
+    /// <summary>上游 #12994：effort 档位随 enable_thinking 一起进 chat_template_kwargs。</summary>
+    [Fact]
+    public void QwenChatTemplate_SendsReasoningEffortInKwargs()
+    {
+        var spec = new Pi.Ai.Models.ModelSpec
+        {
+            Id = "qwen3.8", Name = "qwen3.8", Api = "openai-completions", Provider = "llama.cpp",
+            BaseUrl = "http://127.0.0.1:8080/v1", Reasoning = true, ContextWindow = 128000,
+            Input = [Pi.Ai.Models.ModelInput.Text],
+            Cost = new Pi.Ai.Models.ModelCostRates(0, 0, 0, 0),
+            ThinkingLevelMap = Pi.Ai.Models.ThinkingLevelMap.FromJsonObject(new JsonObject
+            {
+                ["off"] = "off", ["low"] = "low", ["medium"] = "medium", ["xhigh"] = "xhigh",
+            }),
+            Compat = new JsonObject
+            {
+                ["thinkingFormat"] = "qwen-chat-template",
+                ["supportsReasoningEffort"] = true,
+            },
+        };
+        var payload = Pi.Ai.Api.OpenAiCompletions.BuildParams(
+            spec,
+            new Pi.Ai.Types.TranscriptContext([Pi.Ai.Types.Messages.UserText("hi")]),
+            new Pi.Ai.Types.SimpleStreamOptions { ReasoningEffort = "xhigh" });
+        var kwargs = payload["chat_template_kwargs"]!.AsObject();
+        Assert.True(kwargs["enable_thinking"]!.GetValue<bool>());
+        Assert.Equal("xhigh", kwargs["reasoning_effort"]!.GetValue<string>());
+    }
+
 }

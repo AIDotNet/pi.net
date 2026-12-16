@@ -246,6 +246,12 @@ public sealed record ExecuteToolOptions
 
     /// <summary>宿主重启时丢弃这次嵌套调用（不复用它的结果）。</summary>
     public bool AbandonOnRestart { get; init; }
+
+    /// <summary>
+    /// 上游 d3a56cf94：调用命名的是该命名空间下尚未列出的工具（<c>&lt;namespace&gt;__&lt;tool&gt;</c>）。
+    /// 在命名空间的工具里按名解析（忽略大小写/标点），以解析后的工具名执行和记 hook。
+    /// </summary>
+    public string? Namespace { get; init; }
 }
 
 public interface IToolExecutionApi : IDocumentObserver, IDocumentReader

@@ -100,6 +100,12 @@ public static partial class CodemodeToolApi
         public Func<IReadOnlyDictionary<string, IReadOnlyList<string>>>? GetToolGuidelines { get; init; }
 
         /// <summary>
+        /// 工具尚未到达的命名空间（上游 <c>CodemodeToolOptions.getPendingNamespaces</c>）。
+        /// 代码模式把它们的工具作为可调用但尚未列出的名字交给沙箱。
+        /// </summary>
+        public Func<IReadOnlyList<PendingNamespace>>? GetPendingNamespaces { get; init; }
+
+        /// <summary>
         /// Expose the <c>models</c> namespace to scripts, backed by the session's model registry.
         /// Without it, <c>models</c> is not declared.
         /// </summary>
@@ -258,6 +264,9 @@ public static partial class CodemodeToolApi
         /// <summary>Namespace of each tool, by tool name. Tools of one namespace are listed under one heading.</summary>
         public IReadOnlyDictionary<string, ToolNamespace>? Namespaces { get; init; }
 
+        /// <summary>上游 d3a56cf94：工具尚未到达的命名空间在 codemode 段标为 connecting。</summary>
+        public IReadOnlyList<PendingNamespace>? PendingNamespaces { get; init; }
+
         /// <summary>Tools that are callable but never listed with their declaration (<c>deferred</c> exposure).</summary>
         public IReadOnlySet<string>? Deferred { get; init; }
 
@@ -380,7 +389,12 @@ public static partial class CodemodeToolApi
 
         var sections = new List<string> { DescriptionIntro, DescribeGlobals(options.Models == true) };
 
-        if (declarations.Count == 0)
+        var connecting = options.PendingNamespaces?
+            .Where(entry => !declarations.Any(declaration =>
+                entry.Namespace.Name == options.Namespaces?.GetValueOrDefault(declaration.Name)?.Name))
+            .Select(entry => entry.Namespace)
+            .ToList() ?? [];
+        if (connecting.Count == 0 && declarations.Count == 0)
         {
             return string.Join("\n\n", sections);
         }
@@ -405,6 +419,12 @@ public static partial class CodemodeToolApi
             {
                 toolSections.Add(entry.Section);
             }
+        }
+
+        foreach (var ns in connecting)
+        {
+            toolSections.Add($"## {ns.Name} (connecting: its tools are not listed yet; a call to one by name waits for it)"
+                + (string.IsNullOrEmpty(ns.Description?.Trim()) ? "" : $"\n{ns.Description!.Trim()}"));
         }
 
         sections.Add(string.Join("\n\n", toolSections));
@@ -557,6 +577,7 @@ public static partial class CodemodeToolApi
         {
             Models = options.Models == true,
             Namespaces = new Dictionary<string, ToolNamespace>(namespaces, StringComparer.Ordinal),
+            PendingNamespaces = options.GetPendingNamespaces?.Invoke() ?? [],
             Guidelines = new Dictionary<string, IReadOnlyList<string>>(guidelines, StringComparer.Ordinal),
             Deferred = new HashSet<string>(
                 listed.Where(tool => loadout.GetExposure(tool.Name) == ToolExposure.Deferred)
@@ -611,7 +632,9 @@ public static partial class CodemodeToolApi
             // Scripts must not start other scripts.
             Exposure = ToolExposure.ModelOnly,
             PrepareLoadout = loadout => PrepareCodemodeLoadout(loadout, options),
-            ReachesTools = input => GetScriptReach(input.GetValueOrDefault("code")),
+            // 上游 d3a56cf94：脚本会等待 pending 命名空间里的工具，静态源码分析无法再
+            // 可靠判断它触达哪些工具，因此 codemode 不再声明 reachesTools（返回空）。
+            ReachesTools = _ => ToolReach.Of([]),
             // Capable models write the script as raw text instead of a JSON-escaped string.
             ConstrainedSampling = new JsonObject
             {

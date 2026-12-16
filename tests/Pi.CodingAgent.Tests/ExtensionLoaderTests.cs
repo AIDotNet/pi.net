@@ -1038,4 +1038,40 @@ public class ExtensionLoaderTests : IDisposable
             ModelSpec model, IReadOnlyList<ChatMessage> context, IReadOnlyDictionary<string, object?>? options = null) =>
             throw new NotSupportedException();
     }
+
+    /// <summary>上游 d3a56cf94：扩展可声明工具尚未到达的命名空间，codemode 在脚本里等待并按名调用。</summary>
+    [Fact]
+    public async Task RegisterPendingNamespace_IsTrackedAndResolves()
+    {
+        var runtime = ExtensionLoader.CreateExtensionRuntime();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IReadOnlyList<PendingNamespace> seen = [];
+
+        await ExtensionLoader.LoadExtensionFromFactory(
+            pi =>
+            {
+                pi.RegisterPendingNamespace(new ToolNamespace
+                {
+                    Name = "mcp__docs",
+                    Description = "Docs server connecting",
+                }, ready.Task);
+                seen = pi.GetPendingNamespaces();
+                return Task.CompletedTask;
+            },
+            NewTempDir(),
+            EventBusController.CreateEventBus(),
+            runtime);
+
+        var entry = Assert.Single(seen);
+        Assert.Equal("mcp__docs", entry.Namespace.Name);
+        Assert.True(entry.Namespace.Pending);
+        Assert.Equal("Docs server connecting", entry.Namespace.Description);
+        Assert.False(entry.Ready.IsCompleted);
+
+        // 同名再声明覆盖之前的；ready 完成后即为就绪。
+        ready.SetResult();
+        await entry.Ready;
+        Assert.True(entry.Ready.IsCompletedSuccessfully);
+    }
+
 }

@@ -3,6 +3,14 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [1.10.0] - 2026-12-16
+
+跟随上游 `pi` v1.9.1（`85d8aa110`）与 v1.10.0（`23b38e60d`）的 published 变更逐条迁移，
+50 条发布说明逐条处置见 `docs/v1.10.0-disposition.md`（26 已移植 / 1 宿主侧已移植 /
+23 ➖ 不适用：有记录的范围收窄、无消费方的 Node 守护进程/CLI 与纯性能改动）。
+verified：net8/net9/net10 Debug+Release，gate-tests Release（net10/net8/net9 roll-forward），
+Pi.Tui.Tests / Pi.Env.Tests 独立跑，net8+net10 Native AOT publish + verify-aot.sh 52/52。
+
 ## [1.9.0] - 2026-12-11
 
 Full migration of upstream `pi` v1.9.0 (`1a6ac0bd5`). All 469 published changes in

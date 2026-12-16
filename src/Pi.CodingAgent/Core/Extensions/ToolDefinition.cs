@@ -109,6 +109,24 @@ public sealed record ToolNamespace
 
     /// <summary>Longer usage guidance, such as MCP server instructions. Not part of tool listings.</summary>
     public string? Instructions { get; init; }
+
+    /// <summary>
+    /// 该命名空间的工具仍可能到达（如仍在连接的 MCP 服务器）；代码模式在没有列出工具时把它列为
+    /// connecting，并允许脚本在工具注册前按名字调用。上游 d3a56cf94 / <c>ToolNamespace.pending</c>。
+    /// </summary>
+    public bool Pending { get; init; }
+}
+
+/// <summary>
+/// 一个尚未就绪的命名空间。对应 TS <c>PendingNamespace</c>：<c>Ready</c> 在工具注册完成时完成，
+/// 在不会再来时（如连接失败）失败。
+/// </summary>
+public sealed record PendingNamespace
+{
+    public required ToolNamespace Namespace { get; init; }
+
+    /// <summary>工具就绪（resolve）或不会再来（reject）时完成。</summary>
+    public required Task Ready { get; init; }
 }
 
 /// <summary>

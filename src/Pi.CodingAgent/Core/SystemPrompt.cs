@@ -20,6 +20,9 @@ public sealed record ContextFile(string Path, string Content);
 /// <summary>The complete prompt state. TS <c>{ content, sections? }</c>.</summary>
 public sealed record SystemPromptState(string Content, IReadOnlyDictionary<string, string>? Sections);
 
+/// <summary>Identity of the model a system prompt is sent to. TS <c>SystemPromptModel</c>.</summary>
+public sealed record SystemPromptModel(string Id, string Name, string Provider);
+
 /// <summary>Port of the TS <c>BuildSystemPromptOptions</c>.</summary>
 public sealed record BuildSystemPromptOptions
 {
@@ -52,6 +55,12 @@ public sealed record BuildSystemPromptOptions
 
     /// <summary>Additional XML-wrapped prompt sections keyed by tag name.</summary>
     public IReadOnlyDictionary<string, string>? Sections { get; init; }
+
+    /// <summary>
+    /// Model the prompt is sent to, rendered as the <c>model</c> section. Agent sessions set it from
+    /// the request's model, so it follows model switches (upstream 9a71cb569 / #12969).
+    /// </summary>
+    public SystemPromptModel? Model { get; init; }
 
     /// <summary>Working directory.</summary>
     public required string Cwd { get; init; }
@@ -91,6 +100,8 @@ public sealed record NormalizedBuildSystemPromptOptions
     /// same object back from the event result. See difference C189.
     /// </summary>
     public required System.Collections.Generic.OrderedDictionary<string, string> Sections { get; init; }
+
+    public SystemPromptModel? Model { get; init; }
 
     public required string Cwd { get; init; }
 
@@ -190,6 +201,7 @@ public static class SystemPrompt
             PromptGuidelines = [.. (input.PromptGuidelines ?? [])],
             AppendSystemPrompt = input.AppendSystemPrompt ?? "",
             Sections = OrderedSectionsCopy(input.Sections),
+            Model = input.Model,
             Cwd = input.Cwd,
             ContextFiles = [.. (input.ContextFiles ?? [])],
             Skills = [.. (input.Skills ?? [])],
@@ -214,6 +226,7 @@ public static class SystemPrompt
             PromptGuidelines = input.PromptGuidelines,
             AppendSystemPrompt = input.AppendSystemPrompt,
             Sections = input.Sections,
+            Model = input.Model,
             Cwd = input.Cwd,
             ContextFiles = input.ContextFiles,
             Skills = input.Skills,
@@ -367,6 +380,16 @@ public static class SystemPrompt
             {
                 promptSections["skills"] = skillsPrompt;
             }
+        }
+
+        // 部分模型（如 Qwen4）在系统提示不点名模型时，agent 回合的推理明显变少。
+        if (options.Model is { } model)
+        {
+            var details = model.Name == model.Id
+                ? $"provider: {model.Provider}"
+                : $"id: {model.Id}, provider: {model.Provider}";
+            promptSections["model"] =
+                $"You are powered by the model {model.Name} ({details}).";
         }
 
         promptSections["cwd"] = options.Cwd.Replace("\\", "/");

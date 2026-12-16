@@ -1459,7 +1459,26 @@
         const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
         const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
         const models = new Set();
-
+        // 上游 ef2c4592f / #12763：计入助手消息、工具结果、usage 条目（缓存预热）、
+        // compaction 与 branch summary 的用量，与 /session 的口径一致。
+        function addUsage(usage) {
+          if (!usage) return;
+          tokens.input += usage.input || 0;
+          tokens.output += usage.output || 0;
+          tokens.cacheRead += usage.cacheRead || 0;
+          tokens.cacheWrite += usage.cacheWrite || 0;
+          if (!usage.cost) return;
+          const componentTotal =
+            (usage.cost.input || 0) +
+            (usage.cost.output || 0) +
+            (usage.cost.cacheRead || 0) +
+            (usage.cost.cacheWrite || 0);
+          cost.input += usage.cost.input || 0;
+          cost.output += usage.cost.output || 0;
+          cost.cacheRead += usage.cost.cacheRead || 0;
+          cost.cacheWrite += usage.cost.cacheWrite || 0;
+          cost.total += typeof usage.cost.total === 'number' ? usage.cost.total : componentTotal;
+        }
         for (const entry of entryList) {
           if (entry.type === 'message') {
             const msg = entry.message;
@@ -1467,33 +1486,21 @@
             if (msg.role === 'assistant') {
               assistantMessages++;
               if (msg.model) models.add(msg.provider ? `${msg.provider}/${msg.model}` : msg.model);
-              if (msg.usage) {
-                tokens.input += msg.usage.input || 0;
-                tokens.output += msg.usage.output || 0;
-                tokens.cacheRead += msg.usage.cacheRead || 0;
-                tokens.cacheWrite += msg.usage.cacheWrite || 0;
-                if (msg.usage.cost) {
-                  const componentTotal =
-                    (msg.usage.cost.input || 0) +
-                    (msg.usage.cost.output || 0) +
-                    (msg.usage.cost.cacheRead || 0) +
-                    (msg.usage.cost.cacheWrite || 0);
-                  cost.input += msg.usage.cost.input || 0;
-                  cost.output += msg.usage.cost.output || 0;
-                  cost.cacheRead += msg.usage.cost.cacheRead || 0;
-                  cost.cacheWrite += msg.usage.cost.cacheWrite || 0;
-                  // Provider-reported totals can intentionally differ from catalog-estimated components.
-                  // Fall back to the component sum for sessions written before cost.total was recorded.
-                  cost.total += typeof msg.usage.cost.total === 'number' ? msg.usage.cost.total : componentTotal;
-                }
-              }
+              addUsage(msg.usage);
               toolCalls += msg.content.filter(c => c.type === 'toolCall').length;
             }
-            if (msg.role === 'toolResult') toolResults++;
+            if (msg.role === 'toolResult') {
+              toolResults++;
+              addUsage(msg.usage);
+            }
+          } else if (entry.type === 'usage') {
+            addUsage(entry.usage);
           } else if (entry.type === 'compaction') {
             compactions++;
+            addUsage(entry.usage);
           } else if (entry.type === 'branch_summary') {
             branchSummaries++;
+            addUsage(entry.usage);
           } else if (entry.type === 'custom_message') {
             customMessages++;
           }

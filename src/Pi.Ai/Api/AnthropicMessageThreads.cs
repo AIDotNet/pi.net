@@ -267,11 +267,12 @@ public static class AnthropicMessageThreads
         PreparedThreadRequest thread,
         JsonObject parameters,
         AssistantMessage output,
-        bool isOAuth,
+        bool claudeCodeToolNames,
         bool allowEmptySignature)
     {
         if (output.ResponseId is null || output.ResponseModel is not null) return;
-        var reply = AnthropicMessages.ConvertReplyForThread(output, model, isOAuth, allowEmptySignature);
+        var reply = AnthropicMessages.ConvertReplyForThread(
+            output, model, claudeCodeToolNames, allowEmptySignature);
         if (parameters["messages"] is not JsonArray original) return;
         var prefix = new JsonArray(original.Select(m => m?.DeepClone()).ToArray());
         foreach (var message in reply) prefix.Add(message?.DeepClone());

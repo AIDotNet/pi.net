@@ -167,4 +167,18 @@ public sealed record CodemodeExecuteOptions
 
     /// <summary>脚本用 <c>load(key)</c> 读取的值（必须可 JSON 序列化）。</summary>
     public IReadOnlyDictionary<string, JsonNode?>? Store { get; init; }
+
+    /// <summary>
+    /// 工具可能在执行期间才到达的命名空间（如仍在连接的 MCP 服务器）。脚本可调用
+    /// <c>&lt;namespace&gt;__&lt;tool&gt;</c>（任意大小写/标点），由宿主在调用时解析。
+    /// 对应 TS <c>CodemodeExecuteOptions.pendingNamespaces</c>（#13015 / d3a56cf94）。
+    /// </summary>
+    public IReadOnlyList<string>? PendingNamespaces { get; init; }
+
+    /// <summary>
+    /// 解析 pending 命名空间下尚未列出工具的调用。<c>name</c> 是命名空间名加脚本原样写的剩余部分，
+    /// 以 <c>__</c> 分隔；宿主应匹配到该命名空间的工具并执行。缺省抛「工具不存在」。
+    /// 对应 TS <c>CodemodeExecuteOptions.executePending</c>。
+    /// </summary>
+    public Func<string, JsonNode?, CodemodeToolContext, Task<JsonNode?>>? ExecutePending { get; init; }
 }

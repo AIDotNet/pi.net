@@ -53,4 +53,34 @@ public class SystemPromptTests
         // 端口专属文档（dotnet-extensions.md）必须保留在扩展条目里。
         Assert.Contains("docs/dotnet-extensions.md", docs, StringComparison.Ordinal);
     }
+
+    /// <summary>上游 9a71cb569 / #12969：系统提示的 model 段点名请求发往的模型，位于 cwd 之前。</summary>
+    [Fact]
+    public void ModelSection_NamesTheModelBeforeCwd()
+    {
+        var sections = SystemPrompt.BuildSystemPromptSections(new BuildSystemPromptOptions
+        {
+            Cwd = "/tmp",
+            Model = new SystemPromptModel("qwen/qwen4-35b-a3b", "Qwen: Qwen4 35B A3B", "openrouter"),
+        });
+
+        Assert.Equal(
+            "<model>\nYou are powered by the model Qwen: Qwen4 35B A3B " +
+            "(id: qwen/qwen4-35b-a3b, provider: openrouter).\n</model>",
+            sections["model"]);
+        Assert.True(sections.Keys.ToList().IndexOf("model") < sections.Keys.ToList().IndexOf("cwd"));
+    }
+
+    [Fact]
+    public void ModelSection_OmitsIdWhenNameEqualsId()
+    {
+        var sections = SystemPrompt.BuildSystemPromptSections(new BuildSystemPromptOptions
+        {
+            Cwd = "/tmp",
+            Model = new SystemPromptModel("gpt-6.3-astra", "gpt-6.3-astra", "openai"),
+        });
+        Assert.Contains("(provider: openai).", sections["model"]);
+        Assert.DoesNotContain("id:", sections["model"]);
+    }
+
 }

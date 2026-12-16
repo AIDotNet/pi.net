@@ -97,7 +97,7 @@ public abstract record ToolTaskCheckpoint
 {
     public sealed record Call : ToolTaskCheckpoint;
 
-    public sealed record Execute(object? Arguments, string Replay) : ToolTaskCheckpoint;
+    public sealed record Execute(object? Arguments, string Replay, string? Tool = null) : ToolTaskCheckpoint;
 
     /// <summary>
     /// 停放：<c>phase</c> 是 "execute"（工具自己停放）或 "gate"（beforeTool 门闩停放）；
@@ -109,12 +109,7 @@ public abstract record ToolTaskCheckpoint
     public JsonDict ToJson() => this switch
     {
         Call => new Dictionary<string, object?> { ["phase"] = "call" },
-        Execute execute => new Dictionary<string, object?>
-        {
-            ["phase"] = "execute",
-            ["arguments"] = execute.Arguments,
-            ["replay"] = execute.Replay,
-        },
+        Execute execute => BuildExecuteCheckpoint(execute),
         Park park => new Dictionary<string, object?>
         {
             ["phase"] = "park",
@@ -141,6 +136,19 @@ public abstract record ToolTaskCheckpoint
         },
         _ => throw new InvalidOperationException("Unknown pi.tool checkpoint"),
     };
+
+    private static JsonDict BuildExecuteCheckpoint(Execute execute)
+    {
+        var json = new Dictionary<string, object?>
+        {
+            ["phase"] = "execute",
+            ["arguments"] = execute.Arguments,
+            ["replay"] = execute.Replay,
+        };
+        // v5：namespace 调用解析出的工具名与调用名不同时记在这里。
+        if (execute.Tool is not null) json["tool"] = execute.Tool;
+        return json;
+    }
 
     public static ToolTaskCheckpoint FromJson(JsonDict json)
     {
@@ -180,7 +188,10 @@ public abstract record ToolTaskCheckpoint
                 json.TryGetValue("wake", out var rawWake) ? rawWake as string : null);
         }
 
-        return phase == "execute" ? new Execute(arguments, replay) : new Call();
+        return phase == "execute"
+            ? new Execute(arguments, replay,
+                json.TryGetValue("tool", out var rawTool) ? rawTool as string : null)
+            : new Call();
     }
 }
 
@@ -258,8 +269,9 @@ public static partial class ToolTask
         new TaskDefinition<JsonDict, JsonDict, JsonDict>
         {
             Name = TaskName,
-            // Version 3 给「请求未提供的调用」的输入带 unoffered；旧版本输入没有该字段，原样迁移。
-            Version = 3,
+            // 上游 d3a56cf94：pi.tool 升到 version 5（v4 增加 parked/execute 可选字段，
+            // v5 增加嵌套输入的 namespace 与 checkpoint 的 tool）。迁移保持形状不变。
+            Version = 5,
             Migrate = new ErasedMigrate((input, checkpoint, _) => (input, checkpoint)),
             Initial = _ => new ToolTaskCheckpoint.Call().ToJson(),
             Phases = new Dictionary<string, object?>

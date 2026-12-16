@@ -211,9 +211,21 @@ public static class ProviderStreamOptions
 /// </summary>
 public static class LazyApis
 {
-    public static ProviderStreams AnthropicMessagesApi()
+    public static ProviderStreams AnthropicMessagesApi(
+        AnthropicMessages.AnthropicMessagesSettings? settings = null)
         => ProviderStreamsFactory.FromStream((model, context, options) =>
-            AnthropicMessages.StreamSimple(model, context, options));
+            AnthropicMessages.StreamSimple(model, context, MergeAnthropicSettings(settings, options)));
+
+    /// <summary>provider 级设置注入每次请求；请求自身的显式值优先（#13015）。</summary>
+    internal static SimpleStreamOptions? MergeAnthropicSettings(
+        AnthropicMessages.AnthropicMessagesSettings? settings, SimpleStreamOptions? options)
+        => settings is null ? options
+            : options is null
+                ? new SimpleStreamOptions { ClaudeCodeToolNames = settings.ClaudeCodeToolNames }
+                : options with
+                {
+                    ClaudeCodeToolNames = options.ClaudeCodeToolNames ?? settings.ClaudeCodeToolNames,
+                };
 
     public static ProviderStreams OpenAiCompletionsApi()
         => ProviderStreamsFactory.FromStream((model, context, options) =>

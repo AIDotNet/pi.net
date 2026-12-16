@@ -386,7 +386,12 @@ public partial class AgentSession
     /// <summary>TS <c>get systemPrompt()</c>：含未发给模型的变更的当前有效系统提示词。</summary>
     public string SystemPrompt =>
         SystemPromptApi.BuildSystemPrompt(
-            SystemPromptApi.ToBuildSystemPromptOptions(_runSystemPromptOptions ?? _baseSystemPromptOptions));
+            SystemPromptApi.ToBuildSystemPromptOptions(_runSystemPromptOptions ?? _baseSystemPromptOptions)
+            with { Model = PromptModel() });
+
+    /// <summary>系统提示 model 段的身份：始终是下一次请求发往的模型（9a71cb569）。</summary>
+    internal SystemPromptModel? PromptModel()
+        => Model is { } model ? new SystemPromptModel(model.Id, model.Name, model.Provider) : null;
 
     /// <summary>TS <c>get retryAttempt()</c>。</summary>
     public int RetryAttempt => _retryAttempt;
@@ -1071,7 +1076,9 @@ public partial class AgentSession
                 GetContextUsage = () => GetContextUsage(),
                 Compact = compactOptions => _ = CompactAsync(compactOptions),
                 GetSystemPrompt = () => SystemPrompt,
-                GetSystemPromptOptions = () => SystemPromptApi.ToBuildSystemPromptOptions(_baseSystemPromptOptions),
+                // 上游 9a71cb569：扩展读到的 systemPromptOptions 必须带上当前请求要发往的模型。
+                GetSystemPromptOptions = () => SystemPromptApi.ToBuildSystemPromptOptions(
+                    _runSystemPromptOptions ?? _baseSystemPromptOptions) with { Model = PromptModel() },
                 ExecuteTool = (callerId, name, args, executeOptions) => ExecuteNestedToolCallAsync(callerId, name, args, executeOptions),
                 GetCallableTools = GetCallableTools,
             },

@@ -119,6 +119,12 @@ public sealed record SimpleStreamOptions(
     public string? CacheRetention { get; init; }
 
     /// <summary>
+    /// Anthropic OAuth token（Claude Pro/Max）下是否把工具名改成 Claude Code 的（`read` -&gt; `Read`）。
+    /// 缺省 true；显式 false 保留工具原名。对应 TS `AnthropicOptions.claudeCodeToolNames`（#13015）。
+    /// </summary>
+    public bool? ClaudeCodeToolNames { get; init; }
+
+    /// <summary>
     /// 客户端身份：UA 形态与 provider 归属头。缺省为详版 <c>User-Agent</c>、无归属。
     /// 对应 TS <c>SimpleStreamOptions.identity</c>。
     /// </summary>

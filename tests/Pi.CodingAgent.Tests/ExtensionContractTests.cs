@@ -332,6 +332,7 @@ public class ExtensionContractTests
             "registerEntryRenderer", "registerToolRenderer", "sendMessage", "sendUserMessage",
             "appendEntry", "appendUsage", "setSessionName", "getSessionName", "setLabel", "exec", "getActiveTools",
             "getAllTools", "getSettings", "setActiveTools", "getCommands", "setModel",
+            "registerPendingNamespace", "getPendingNamespaces",
             "getThinkingLevel", "setThinkingLevel", "registerProvider", "unregisterProvider",
             "registerMcpServer", "unregisterMcpServer", "getMcpServers", "registerVirtualModel",
             "unregisterVirtualModel", "events"), actual);

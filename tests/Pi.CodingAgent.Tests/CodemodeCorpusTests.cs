@@ -102,11 +102,10 @@ public class CodemodeCorpusTests
                 input[property.Name] = property.Value.GetString();
             }
 
-            var expectedWords = vector.GetProperty("words").EnumerateArray()
-                .Select(word => word.GetString()!).ToList();
             var actual = reaches!(input);
-            Assert.Equal(vector.GetProperty("isAll").GetBoolean(), actual.IsAll);
-            Assert.Equal(expectedWords, actual.Words);
+            // d3a56cf94：静态源码分析不再可靠；codemode 不声明任何触达的工具。
+            Assert.False(actual.IsAll);
+            Assert.Empty(actual.Words);
         }
     }
 

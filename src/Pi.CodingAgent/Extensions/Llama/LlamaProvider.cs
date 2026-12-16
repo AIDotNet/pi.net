@@ -193,6 +193,7 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
     private async Task RefreshModelsAsync(RefreshModelsContext context)
     {
         var cachedContextWindows = new Dictionary<string, long>(StringComparer.Ordinal);
+        var cachedThinkingMaps = new Dictionary<string, ThinkingLevelMap>(StringComparer.Ordinal);
         if (context.Stored is not null)
         {
             var stored = context.Stored.Models.Where(model => model.Provider == ProviderId).ToList();
@@ -201,6 +202,7 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             foreach (var model in restored.Concat(restoredClassifiers))
             {
                 cachedContextWindows[model.Id] = model.ContextWindow;
+                if (model.ThinkingLevelMap is { } cachedMap) cachedThinkingMaps[model.Id] = cachedMap;
             }
 
             var applied = await context.Publish(new ModelsPublication
@@ -257,7 +259,9 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
             var cached = cachedContextWindows.TryGetValue(model.Id, out var window) ? window : (long?)null;
             if (model.StatusValue != LlamaModelStatusValue.Loaded)
             {
-                refreshed.Add(ToPiModel(entry, serverUrl, props: null, cached));
+                // 上游 #12992：sleeping/unloaded 模型保留上次刷新发现的思考档位。
+                cachedThinkingMaps.TryGetValue(model.Id, out var cachedLevels);
+                refreshed.Add(ToPiModel(entry, serverUrl, props: null, cached, cachedLevels));
                 continue;
             }
 
@@ -383,14 +387,24 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
 
     /// <summary>The TS <c>toPiModel({ model, kind }, serverUrl, props, cachedContextWindow)</c>.</summary>
     internal static ModelSpec ToPiModel(
-        LlamaCatalogEntry entry, string serverUrl, LlamaServerProps? props = null, long? cachedContextWindow = null)
+        LlamaCatalogEntry entry, string serverUrl, LlamaServerProps? props = null, long? cachedContextWindow = null,
+        ThinkingLevelMap? cachedThinkingLevels = null)
     {
         var model = entry.Model;
         var contextWindow = ContextWindowOf(model, cachedContextWindow);
         var reasoning = props?.ChatTemplate?.Contains("enable_thinking", StringComparison.Ordinal) == true;
 
         ThinkingLevelMap? thinkingLevelMap = null;
-        if (reasoning)
+        var levels = props?.ReasoningEffortLevels;
+        if (levels is { Count: > 0 })
+        {
+            // 模板报告了档位：恰好提供这些档位（外加 off），档位字符串原样发送。
+            var map = new JsonObject { ["off"] = "off" };
+            foreach (var level in levels) map[level] = level;
+            thinkingLevelMap = ThinkingLevelMap.FromJsonObject(map);
+            reasoning = true;
+        }
+        else if (reasoning)
         {
             thinkingLevelMap = ThinkingLevelMap.FromJsonObject(new JsonObject
             {
@@ -401,6 +415,11 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
                 ["high"] = null,
                 ["xhigh"] = null,
             });
+        }
+        else if (cachedThinkingLevels is not null)
+        {
+            thinkingLevelMap = cachedThinkingLevels;
+            reasoning = true;
         }
 
         var compat = new JsonObject
@@ -414,6 +433,8 @@ public sealed class LlamaProvider : IProvider, IClassifierProvider
         if (reasoning)
         {
             compat["thinkingFormat"] = "qwen-chat-template";
+            // 上游 #12992/#12994：模板给出 effort 档位时，把它们作为 reasoning_effort 发送。
+            compat["supportsReasoningEffort"] = levels is { Count: > 0 };
         }
 
         return new ModelSpec

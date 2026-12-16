@@ -174,7 +174,8 @@ public static class CacheStats
             MissedTokens = missedTokens,
             MissedCost = missedTokens * Math.Max(0, paidPerToken - readPerToken),
             IdleMs = Math.Max(0, (message.Timestamp ?? 0) - prev.Timestamp),
-            ModelChanged = $"{message.Provider}/{message.Model}" != prev.ModelKey,
+            // 上游 d71e7d693 / #13024：按实际服务请求、拥有 cache 条目的模型比较（responseModel）。
+            ModelChanged = ServedModelKey(message) != prev.ModelKey,
         };
     }
 
@@ -194,10 +195,14 @@ public static class CacheStats
 
         return new PreviousRequest(
             promptTokens,
-            $"{message.Provider}/{message.Model}",
+            ServedModelKey(message),
             message.Timestamp ?? 0,
             reportedCache || usage.CacheRead + usage.CacheWrite > 0);
     }
+
+    /// <summary>服务请求、拥有 cache 条目的模型（配置 ID 与实际返回 ID 可能写法不同，如 #13009）。</summary>
+    private static string ServedModelKey(Pi.Ai.Types.AssistantMessage message)
+        => $"{message.Provider}/{message.ResponseModel ?? message.Model}";
 
     private static long ParseTimestampMs(string timestamp)
     {

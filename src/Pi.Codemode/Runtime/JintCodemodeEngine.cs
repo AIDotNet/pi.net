@@ -233,6 +233,8 @@ public sealed class JintCodemodeEngine : ICodemodeJsEngine
                     this.data.Globals.Select(global => new { name = global.Name, spread = global.Spread }),
                     JsonOptions)),
                 JsValue.FromObject(engine, JsonSerializer.Serialize(this.data.Store, JsonOptions)),
+                JsValue.FromObject(engine, JsonSerializer.Serialize(
+                    this.data.PendingNamespaces ?? [], JsonOptions)),
             ]);
             return api.AsObject();
         }

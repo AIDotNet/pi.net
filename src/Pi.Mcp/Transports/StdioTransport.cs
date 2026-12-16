@@ -60,6 +60,15 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
     private byte[] _stderr = [];
     private bool _started;
     private bool _closed;
+    private Task? _stdoutPump;
+    private Task? _stderrPump;
+    private volatile bool _stdoutEof;
+    private volatile bool _stderrEof;
+
+    // 上游#12979/#12980：宿主未调 close 就退出时，Windows 也要杀掉包装器启动的整棵进程树。
+    private static readonly object LiveServersGate = new();
+    private static readonly HashSet<int> LiveServers = new();
+    private static int _exitHookInstalled;
 
     /// <summary>子进程 stderr 的滚动缓冲（最后 <see cref="StdioTransportOptions.MaxStderrBytes"/> 字节）。</summary>
     public string Stderr
@@ -136,10 +145,18 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
         _process = process;
         _readCts = new CancellationTokenSource();
 
-        _ = PumpStdoutAsync(process, _readCts.Token);
-        if (!inheritStderr) _ = PumpStderrAsync(process, _readCts.Token);
+        _stdoutPump = PumpStdoutAsync(process, _readCts.Token);
+        if (!inheritStderr) _stderrPump = PumpStderrAsync(process, _readCts.Token);
 
-        process.Exited += (_, _) => EmitClose();
+        // Windows 也按 pid 跟踪服务器（taskkill /T 穿不过已退出的 pid，故在 exit 时移除）。
+        InstallExitHook();
+        var pid = process.Id;
+        lock (LiveServersGate) LiveServers.Add(pid);
+        process.Exited += (_, _) =>
+        {
+            lock (LiveServersGate) LiveServers.Remove(pid);
+            EmitClose();
+        };
         process.EnableRaisingEvents = true;
         if (process.HasExited) EmitClose();
         return Task.CompletedTask;
@@ -163,7 +180,6 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
     {
         if (_closed) return;
         _closed = true;
-        _readCts?.Cancel();
         var process = _process;
         if (process is null)
         {
@@ -173,6 +189,8 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
 
         var closeTimeout = Math.Max(0, _options.CloseTimeoutMs);
         var grace = Math.Min(StdinCloseGraceMs, closeTimeout);
+        var deadlineAt = DateTime.UtcNow.AddMilliseconds(grace + closeTimeout);
+
         try
         {
             if (process.HasExited)
@@ -181,24 +199,33 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
                 // 上游 1.9.0：服务器自己退出时，包装脚本/助手进程仍可能持有管道活着；
                 // 整棵进程树都要终止，否则它们会藏在已退出的 stdio 服务器后面。
                 KillTree(process);
-                return;
+            }
+            else
+            {
+                // 规范流程：关 stdin 让服务器自行退出，随后升级为信号/强制终止。
+                try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
+                if (!await WaitForExitAsync(process, grace, cancellationToken).ConfigureAwait(false))
+                {
+                    KillTree(process);
+                }
             }
 
-            // 规范流程：关 stdin 让服务器自行退出，随后升级为信号/强制终止。
-            try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
-            if (!await WaitForExitAsync(process, grace, cancellationToken).ConfigureAwait(false))
+            // 上游 11fa0516c / #12979：close 要等 stdout/stderr 真正关闭（对应 Node 的 "close" 事件）。
+            // 没有 kill 能触达的残留进程会一直持有管道；等到 deadline 后销毁管道让它结束。
+            while (DateTime.UtcNow < deadlineAt && !PipesClosed(process))
             {
-                KillTree(process);
+                await Task.Delay(10, cancellationToken).ConfigureAwait(false);
             }
-            if (!await WaitForExitAsync(process, closeTimeout, cancellationToken).ConfigureAwait(false))
-            {
-                KillTree(process);
-                await WaitForExitAsync(process, 1_000, CancellationToken.None).ConfigureAwait(false);
-            }
+
+            if (!process.HasExited) KillTree(process);
+            ForceClosePipes(process);
+            _readCts?.Cancel();
+            _readCts?.Dispose();
         }
         catch (OperationCanceledException)
         {
             KillTree(process);
+            ForceClosePipes(process);
         }
         catch (InvalidOperationException)
         {
@@ -206,10 +233,18 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
         }
         finally
         {
+            if (process.Id is var closedPid)
+            {
+                lock (LiveServersGate) LiveServers.Remove(closedPid);
+            }
             _process = null;
             EmitClose();
         }
     }
+
+    private bool PipesClosed(Process process)
+        => (_stdoutEof || _stdoutPump is null)
+           && (_stderrEof || _stderrPump is null);
 
     /// <inheritdoc />
     public void SetProtocolVersion(string version) => _protocolVersion = version;
@@ -228,6 +263,90 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
         {
             return process.HasExited;
         }
+    }
+
+    private static void InstallExitHook()
+    {
+        if (Interlocked.Exchange(ref _exitHookInstalled, 1) == 0)
+        {
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => KillLiveServers();
+        }
+    }
+
+    /// <summary>
+    /// 宿主未正常 close 就退出时杀掉仍在运行的 stdio 服务器树。
+    /// 上游 06034b155（#12980）：Windows 用 taskkill /F /T，POSIX 用进程树 kill。
+    /// </summary>
+    internal static void KillLiveServers()
+    {
+        int[] pids;
+        lock (LiveServersGate) pids = [.. LiveServers];
+        if (pids.Length == 0) return;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows";
+            var taskkill = Path.Combine(systemRoot, "System32", "taskkill.exe");
+            foreach (var pid in pids)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo(taskkill)
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                    };
+                    psi.ArgumentList.Add("/F");
+                    psi.ArgumentList.Add("/T");
+                    psi.ArgumentList.Add("/PID");
+                    psi.ArgumentList.Add(pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    using var killer = Process.Start(psi);
+                    killer?.WaitForExit(2_000);
+                }
+                catch
+                {
+                    // 进程可能已退出或 pid 被复用：忽略。
+                }
+            }
+            return;
+        }
+
+        foreach (var pid in pids)
+        {
+            try { Process.GetProcessById(pid).Kill(entireProcessTree: true); }
+            catch { }
+        }
+    }
+
+    /// <summary>仅供测试：注入一个正在运行的服务器 pid，验证宿主退出钩子。</summary>
+    internal static void TrackForTests(int pid)
+    {
+        InstallExitHook();
+        lock (LiveServersGate) LiveServers.Add(pid);
+    }
+
+    /// <summary>仅供测试：撤销 <see cref="TrackForTests"/> 的跟踪。</summary>
+    internal static void UntrackForTests(int pid)
+    {
+        lock (LiveServersGate) LiveServers.Remove(pid);
+    }
+
+    /// <summary>仅供测试：触发一次宿主退出钩子。</summary>
+    internal static void KillLiveServersForTests() => KillLiveServers();
+
+    /// <summary>deadline 到达时销毁管道，避免持有 stdout/stderr 的残留进程阻塞关闭。</summary>
+    private static void ForceClosePipes(Process process)
+    {
+        TryDispose(process.StandardInput.BaseStream);
+        TryDispose(process.StandardOutput.BaseStream);
+        if (process.StartInfo.RedirectStandardError) TryDispose(process.StandardError.BaseStream);
+    }
+
+    private static void TryDispose(IDisposable? disposable)
+    {
+        try { disposable?.Dispose(); } catch { }
     }
 
     private static void KillTree(Process process)
@@ -258,6 +377,7 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
             }
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
         catch (Exception error)
         {
             EmitError(error);
@@ -265,6 +385,7 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
 
         _lines.End();
         EmitClose();
+        _stdoutEof = true;
     }
 
     private async Task PumpStderrAsync(Process process, CancellationToken cancellationToken)
@@ -282,10 +403,12 @@ public sealed class StdioTransport : TransportEvents, IMcpTransport
             }
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
         catch (Exception error)
         {
             EmitError(error);
         }
+        _stderrEof = true;
     }
 
     /// <summary>追加 stderr 原始字节，只保留最后 <see cref="StdioTransportOptions.MaxStderrBytes"/> 字节。</summary>

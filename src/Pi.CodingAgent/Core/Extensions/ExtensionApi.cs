@@ -370,6 +370,15 @@ public interface IExtensionApi
     /// <summary>Get all configured tools with parameter schema, prompt guidelines, exposure, and source metadata.</summary>
     IReadOnlyList<ToolInfo> GetAllTools();
 
+    /// <summary>
+    /// 声明一个工具尚未到达的命名空间（如首次连接中的 MCP 服务器）。同名再次声明覆盖之前的。
+    /// 对应 TS <c>pi.registerPendingNamespace()</c>（d3a56cf94）。
+    /// </summary>
+    void RegisterPendingNamespace(ToolNamespace ns, Task ready);
+
+    /// <summary>仍处 pending 的命名空间。对应 TS <c>pi.getPendingNamespaces()</c>。</summary>
+    IReadOnlyList<PendingNamespace> GetPendingNamespaces();
+
     /// <summary>Get a copy of the effective settings (global and project settings merged, with overrides).</summary>
     Settings GetSettings();
 

@@ -291,7 +291,8 @@ public static class ModelResolver
         new("openai", "gpt-6.2-sol"),
         new("azure", "gpt-6.2-sol"),
         new("openai-codex", "gpt-6.2-sol"),
-        new("radius", "balanced"),
+        // 上游 12efcedeb：radius 默认模型改为 deepseek-v4.1-flash，退役 balanced 虚拟模型。
+        new("radius", "deepseek-v4.1-flash"),
         new("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
         new("deepseek", "deepseek-v4-pro"),
         new("google", "gemini-4-argon"),

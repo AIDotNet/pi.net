@@ -1191,11 +1191,17 @@ public static class OpenAiCompletions
         }
         else if (compat.ThinkingFormat == "qwen-chat-template" && model.Reasoning)
         {
-            parameters["chat_template_kwargs"] = new JsonObject
+            // 上游 #12994：effort 档位与 enable_thinking 一起放在 chat_template_kwargs 里。
+            var kwargs = new JsonObject
             {
                 ["enable_thinking"] = reasoningEffort is not null,
                 ["preserve_thinking"] = true,
             };
+            if (reasoningEffort is not null && compat.SupportsReasoningEffort)
+            {
+                kwargs["reasoning_effort"] = MappedCoalesce(model, reasoningEffort);
+            }
+            parameters["chat_template_kwargs"] = kwargs;
         }
         else if (compat.ThinkingFormat == "chat-template" && model.Reasoning)
         {

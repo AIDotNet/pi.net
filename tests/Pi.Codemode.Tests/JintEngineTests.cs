@@ -350,4 +350,99 @@ public class JintEngineTests
         Assert.Equal(2, seen.Count);
         await sandbox.CloseAsync();
     }
+
+    /// <summary>
+    /// 上游 d3a56cf94：pending 命名空间的工具尚未注册时，脚本按名字调用，宿主在调用时解析。
+    /// </summary>
+    [Fact]
+    public async Task PendingNamespaceCallResolvesAtHost()
+    {
+        string? calledName = null;
+        JsonNode? calledArgs = null;
+        var sandbox = Sandbox();
+        var result = await sandbox.ExecuteAsync(
+            "return await tools.mcp__docs__search({ q: 1 });",
+            new CodemodeExecuteOptions
+            {
+                PendingNamespaces = ["mcp__docs"],
+                ExecutePending = (name, args, _) =>
+                {
+                    calledName = name;
+                    calledArgs = args;
+                    return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
+                },
+            });
+
+        var success = Assert.IsType<CodemodeResult.Success>(result);
+        Assert.Equal("""{"ok":true}""", success.Value?.ToJsonString());
+        Assert.Equal("mcp__docs__search", calledName);
+        Assert.Equal("""{"q":1}""", calledArgs?.ToJsonString());
+        await sandbox.CloseAsync();
+    }
+
+    [Fact]
+    public async Task PendingNamespaceDottedAndCaseInsensitiveCall()
+    {
+        string? calledName = null;
+        var sandbox = Sandbox();
+        var options = new CodemodeExecuteOptions
+        {
+            PendingNamespaces = ["mcp__docs"],
+            ExecutePending = (name, _, _) =>
+            {
+                calledName = name;
+                return Task.FromResult<JsonNode?>(JsonValue.Create(42));
+            },
+        };
+
+        // tools.MCP.Docs.Search 以 __ 段比较（忽略大小写/标点）落在 mcp__docs 下，
+        // 剩余部分按脚本原样写传给宿主。
+        var result = await sandbox.ExecuteAsync("return await tools.MCP.Docs.Search();", options);
+
+        var success = Assert.IsType<CodemodeResult.Success>(result);
+        Assert.Equal("42", success.Value?.ToJsonString());
+        Assert.Equal("mcp__docs__Search", calledName);
+        await sandbox.CloseAsync();
+    }
+
+    [Fact]
+    public async Task PendingNamespaceWithoutResolverReportsUnknownTool()
+    {
+        var sandbox = Sandbox();
+        var result = await sandbox.ExecuteAsync("return await tools.mcp__docs__search();",
+            new CodemodeExecuteOptions { PendingNamespaces = ["mcp__docs"] });
+
+        var failure = Assert.IsType<CodemodeResult.Failure>(result);
+        Assert.Contains("mcp__docs__search", failure.Error.Message);
+        await sandbox.CloseAsync();
+    }
+
+
+    /// <summary>上游 d3a56cf94：命名空间成员按 __ 段比较，忽略大小写/标点；匹配工具优先于下层命名空间。</summary>
+    [Fact]
+    public async Task NamespaceMembersMatchBySegmentsIgnoringCaseAndPunctuation()
+    {
+        var seen = new List<string>();
+        var sandbox = Sandbox(new CodemodeSandboxOptions
+        {
+            Tools =
+            [
+                new CodemodeTool
+                {
+                    Name = "mcp__docs__search",
+                    Execute = (_, _) =>
+                    {
+                        seen.Add("called");
+                        return Task.FromResult<JsonNode?>(JsonValue.Create(1));
+                    },
+                },
+            ],
+        });
+
+        var result = await sandbox.ExecuteAsync("return await tools.MCP.Docs.Search({});");
+        Assert.IsType<CodemodeResult.Success>(result);
+        Assert.Single(seen);
+        await sandbox.CloseAsync();
+    }
+
 }

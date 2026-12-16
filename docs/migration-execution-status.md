@@ -4,14 +4,35 @@
 [migration-plan.md](./migration-plan.md) 与 [porting-status.md](./porting-status.md)
 保留历史阶段说明；其汇总快照早于当前代码，不应用来推断当前完成度。
 
-## 当前口径（2026-12-11，对齐上游 v1.9.0）
+## 当前口径（2026-12-16，对齐上游 v1.10.0）
+- **上游目标版本：`v1.10.0`**（tag `23b38e60d`，2026-12-11；`v1.9.1`=`85d8aa110` 也包含在本轮）。
+  `v1.9.0..v1.10.0` 共 340 个提交；`packages/*/CHANGELOG.md` 的 1.9.1/1.10.0 共 **50 条**
+  published 变更，逐条处置见 [v1.10.0-disposition.md](./v1.10.0-disposition.md)：
+  **26 已移植 / 1 宿主侧已移植 / 23 ➖ 不适用 / 0 待移植**。➖ 均为有记录的范围收窄
+  （chord 有意收窄、pi-env 守护进程/CLI 无端口宿主、TS TUI 纯性能改动、Node/Bun launcher shebang）。
+- **端口版本：`1.10.0`**（`Directory.Build.props` 的 `<Version>` 为唯一来源）。
+- **本轮落地**：GPT-6.3 Astra 三宿主目录、Anthropic `claudeCodeToolNames`、Qwen thinking off/budget；
+  pending namespace 全链路（codemode 名字规则/沙箱代理/宿主解析、发现层 namedNamespaces 与点名等待、
+  coding-agent 扩展注册/MCP 连接期声明/共享 runtime 状态与 reachesTools、运行期 running 行与超时原因、
+  durable `executeTool(namespace)` 与 v5 checkpoint tool 字段 / untagged prompt key）；system prompt model 段、
+  cache miss 服务模型比较、AGENTS.md realpath 去重、llama.cpp effort 档位与 chat_template_kwargs、
+  导出统计口径、Radius 默认；MCP stdio close deadline + Windows 进程树清理。每项都有定向用例。
+  2026-12-16 二轮复核又修了 4 个行为 bug：prelude 既有命名空间成员未按 `__` 段忽略大小写/标点匹配、
+  `searchTools` 跨命名空间搜索没列出 connecting 命名空间、`api({query})` 误把 query 当命名空间点名、
+  `ctx.getSystemPromptOptions()` 未带当前模型；durable 的 namespace 调用在工具未到时改为等待至多一分钟。
+  唯一子项例外：`NestedToolExecutionResult.structured` 依赖端口 durable 不存在的
+  `structuredOutputSchema`（见 ToolTask.cs 的既有设计差异记录），按 ➖ 不适用处理。
+- **验证（2026-12-16）**：net8/net9/net10 Debug+Release；gate-tests Release（net10/net8/
+  net9 roll-forward）；Pi.Tui.Tests / Pi.Env.Tests 独立跑；net8+net10 Native AOT publish +
+  verify-aot.sh 52/52；`node scripts/gen-models-configuration.mjs --check`。
+
+## 历史口径（2026-12-11，对齐上游 v1.9.0）
 
 - **上游目标版本：`v1.9.0`**（tag `1a6ac0bd5`，2026-12-09，远端 tag 列表确认其上无更高正式版）。
   `v1.6.0..v1.9.0` 共 3803 个提交；`packages/*/CHANGELOG.md` 的 1.6.1/1.7.0/1.8.0/1.9.0
   共 **469 条** published 变更，逐条处置见 [v1.9.0-disposition.md](./v1.9.0-disposition.md)：
   **已移植 240 / ➖ 不适用 229 / 待移植 0**。
-- **端口版本：`1.9.0`**（`Directory.Build.props` 的 `<Version>` 为唯一来源，
-  `src/Pi.CodingAgent/Assets/package.json` 与 CLI `--version` 同步）。
+- **端口版本当时为 `1.9.0`**（现已升至 1.10.0）。
 - **审计补漏（2026-12-11）**：在台账清零后做目录数据 differential 复核，又定位并真实移植
   published 缺口：Bedrock `supportsReasoningReplay` 行为与 schema/docs、Groq strict 工具开关、
   DeepSeek mid-convo 旗标放错模型、Qwen Token Plan Individual CN 退役模型、Together 退役模型、

@@ -410,4 +410,46 @@ public class ProtocolTests
         Assert.True(CodemodeProtocol.IsHostToWorkerMessage(JsonNode.Parse("""{"type":"result"}""")));
         Assert.False(CodemodeProtocol.IsHostToWorkerMessage(JsonNode.Parse("""{"type":"call"}""")));
     }
+
+/// <summary>上游 d3a56cf94 的 codemode/names.ts 叶子规则。</summary>
+public class CodemodeNamesTests
+{
+    [Fact]
+    public void ComparableName_IgnoresCaseAndPunctuation()
+    {
+        Assert.Equal("deletefile", CodemodeNames.ComparableName("Delete-File"));
+        Assert.Equal("deletefile", CodemodeNames.ComparableName("delete_file"));
+        Assert.Equal("deletefile", CodemodeNames.ComparableName("deleteFile"));
+    }
+
+    [Fact]
+    public void FindToolNamed_PrefersExactThenUniqueComparableMatch()
+    {
+        var tools = new[]
+        {
+            new CodemodeTool { Name = "read_file", Execute = (_, _) => Task.FromResult<JsonNode?>(null) },
+            new CodemodeTool { Name = "write_file", Execute = (_, _) => Task.FromResult<JsonNode?>(null) },
+        };
+        Assert.Equal("read_file", CodemodeNames.FindToolNamed(tools, "read_file")!.Name);
+        Assert.Equal("read_file", CodemodeNames.FindToolNamed(tools, "ReadFile")!.Name);
+        Assert.Equal("write_file", CodemodeNames.FindToolNamed(tools, "WRITE-FILE")!.Name);
+        // 两个工具可比名相同 → 不猜。
+        var ambiguous = new[]
+        {
+            new CodemodeTool { Name = "a-b", Execute = (_, _) => Task.FromResult<JsonNode?>(null) },
+            new CodemodeTool { Name = "a_b", Execute = (_, _) => Task.FromResult<JsonNode?>(null) },
+        };
+        Assert.Null(CodemodeNames.FindToolNamed(ambiguous, "AB"));
+    }
+
+    [Fact]
+    public void PendingNamespaceOf_PicksLongestPrefix()
+    {
+        var namespaces = new[] { "mcp", "mcp__docs" };
+        Assert.Equal("mcp__docs", CodemodeNames.PendingNamespaceOf("mcp__docs__search", namespaces));
+        Assert.Equal("mcp", CodemodeNames.PendingNamespaceOf("mcp__other", namespaces));
+        Assert.Null(CodemodeNames.PendingNamespaceOf("other__tool", namespaces));
+    }
+}
+
 }

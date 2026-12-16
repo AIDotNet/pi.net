@@ -144,10 +144,15 @@ public static class Registry
         var sections = new HashSet<string>(StringComparer.Ordinal);
         foreach (var section in extension.Sections ?? [])
         {
-            if (!SectionKey.IsMatch(section.Key))
+            // 上游 72a81685f：只有带 tag 的段（key 成为 tag）才受 key 规则约束；
+            // tag:false 的段 key 可以是任意非空文本（如文件路径）。空 key 一律拒绝。
+            if (section.Tag == false
+                ? string.IsNullOrEmpty(section.Key)
+                : !SectionKey.IsMatch(section.Key))
             {
-                throw new ArgumentException(
-                    $"Section key \"{section.Key}\" must match {SectionKey}");
+                throw new ArgumentException(section.Tag == false
+                    ? "Section key must not be empty"
+                    : $"Section key \"{section.Key}\" must match {SectionKey}");
             }
 
             if (section.Key == AgentDocs.InstructionsKey)

@@ -91,6 +91,28 @@ public static partial class ToolTask
     /// 为一次调用构建的 <see cref="IToolExecutionApi"/>。对应 TS run() 里的 api 对象：
     /// output / diagnostic / details 在结算后拒绝；details 等待进度提交并随其取消。
     /// </summary>
+    /// <summary>
+    /// 上游 d3a56cf94：namespace 调用的 name 在命名空间的工具里解析（精确优先，否则唯一可比名），
+    /// 以真实工具名执行；没有任何匹配时给出 tool_unavailable。
+    /// </summary>
+    public static string ResolveNamespaceTool(string name, string ns, IReadOnlyList<IToolRegistration> tools)
+    {
+        var prefix = ns + "__";
+        var members = tools.Where(tool => tool.Name.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+        var rest = name.StartsWith(prefix, StringComparison.Ordinal) ? name[prefix.Length..] : name;
+        var exact = members.FirstOrDefault(tool => tool.Name == rest);
+        if (exact is not null) return exact.Name;
+
+        static string Comparable(string value)
+            => new(value.Where(char.IsAsciiLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        var wanted = Comparable(rest);
+        var matches = members.Where(tool => Comparable(tool.Name[prefix.Length..]) == wanted).ToList();
+        return matches.Count == 1
+            ? matches[0].Name
+            : throw new InvalidOperationException(
+                $"tool_unavailable: namespace \"{ns}\" has no tool named \"{rest}\"");
+    }
+
     private sealed class ToolApi(
         ITaskRuntime runtime,
         ToolCallContent call,
@@ -135,13 +157,41 @@ public static partial class ToolTask
             string name, object? arguments, Context context, ExecuteToolOptions? options = null)
         {
             assertLive();
+            var resolvedName = name;
+            if (!string.IsNullOrEmpty(options?.Namespace))
+            {
+                var ns = options!.Namespace!;
+                var startedAt = DateTime.UtcNow;
+                while (true)
+                {
+                    var agent = await runtime.AgentAsync(context).ConfigureAwait(false);
+                    try
+                    {
+                        resolvedName = ResolveNamespaceTool(name, ns, agent.Tools);
+                        break;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // 上游 d3a56cf94：命名空间仍 pending 且工具未到时，等待注册表变化（最多一分钟），
+                        // 而不是立刻失败；到时再按「仍在连接 / 无此工具」给出 tool_unavailable。
+                        if (DateTime.UtcNow - startedAt >= TimeSpan.FromSeconds(60))
+                        {
+                            var count = agent.Tools.Count(tool => tool.Name.StartsWith(ns + "__", StringComparison.Ordinal));
+                            var reason = count == 0 ? "still connecting" : "has no such tool";
+                            throw new InvalidOperationException(
+                                $"tool_unavailable: namespace \"{ns}\" {reason} (tool \"{name}\")");
+                        }
+                        await Task.Delay(100).ConfigureAwait(false);
+                    }
+                }
+            }
             var key = options?.Key ?? (++_nestedSequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
             // 工具可能把 JsonObject、字典或别的 JSON 形状传进来：统一归一化成严格 JSON 树，
             // 直接 `as JsonDict` 会把 JsonObject 静默当成空参数。
             var json = JsonTrees.ToTree(arguments) as JsonDict ?? new Dictionary<string, object?>();
 
             var id = await StartNestedAsync(
-                runtime, call.Id, name, json, key, options?.AbandonOnRestart ?? false, context,
+                runtime, call.Id, resolvedName, json, key, options?.AbandonOnRestart ?? false, context,
                 options?.Progress).ConfigureAwait(false);
             var settled = await runtime.WaitForTaskAsync(id, context).ConfigureAwait(false);
 

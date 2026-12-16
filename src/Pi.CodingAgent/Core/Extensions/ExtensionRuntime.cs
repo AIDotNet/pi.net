@@ -38,6 +38,12 @@ public interface IExtensionRuntime
     /// <summary>Servers registered with <c>pi.registerMcpServer()</c>.</summary>
     McpServerRegistry McpServers { get; }
 
+    /// <summary>
+    /// 上游 d3a56cf94：<c>pi.registerPendingNamespace()</c> 声明的仍 pending 命名空间，
+    /// 会话级共享（codemode 扩展要看到 MCP 扩展声明的命名空间）。
+    /// </summary>
+    IDictionary<string, PendingNamespace> PendingNamespaces { get; }
+
     // ---- ExtensionActions (throwing stubs until the runner binds) ----
 
     void SendMessage(CustomMessageDraft message, SendMessageOptions? options);
@@ -185,6 +191,9 @@ public sealed class Extension
 
     /// <summary>Registered tools by name.</summary>
     public Dictionary<string, RegisteredTool> Tools { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>上游 d3a56cf94：该扩展声明的、工具尚未到达的命名空间（按名字，重复声明覆盖）。</summary>
+    public Dictionary<string, PendingNamespace> PendingNamespaces { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Custom message renderers by custom entry type.</summary>
     public Dictionary<string, Delegate> MessageRenderers { get; } = new(StringComparer.Ordinal);

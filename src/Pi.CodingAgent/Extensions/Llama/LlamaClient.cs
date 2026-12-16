@@ -106,7 +106,21 @@ public sealed class LlamaClient
             ChatTemplate = obj["chat_template"] is JsonValue template && template.TryGetValue<string>(out var templateValue)
                 ? templateValue
                 : null,
+            ReasoningEffortLevels = ParseEffortLevels(obj["chat_template_caps"]),
         };
+    }
+
+    private static IReadOnlyList<string>? ParseEffortLevels(System.Text.Json.Nodes.JsonNode? caps)
+    {
+        if (caps is not System.Text.Json.Nodes.JsonObject obj
+            || obj["reasoning_effort_levels"] is not System.Text.Json.Nodes.JsonArray array) return null;
+        var levels = new List<string>();
+        foreach (var item in array)
+        {
+            if (item is System.Text.Json.Nodes.JsonValue value
+                && value.TryGetValue<string>(out var level) && !string.IsNullOrEmpty(level)) levels.Add(level);
+        }
+        return levels.Count > 0 ? levels : null;
     }
 
     /// <summary>The TS <c>load(model, signal)</c>.</summary>

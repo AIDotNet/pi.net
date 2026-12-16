@@ -499,7 +499,7 @@ public class SandboxTests
         Assert.Equal(100_000, CodemodePrelude.MaxOutputItems);
 
         var source = CodemodePrelude.Source;
-        Assert.StartsWith("(function (bridge, toolsJson, globalsJson, storeJson) {", source, StringComparison.Ordinal);
+        Assert.StartsWith("(function (bridge, toolsJson, globalsJson, storeJson, pendingJson) {", source, StringComparison.Ordinal);
         Assert.EndsWith("})", source, StringComparison.Ordinal);
         Assert.Contains("codemode-prelude.js", source, StringComparison.Ordinal);
         Assert.Contains("ALL_TOOLS", source, StringComparison.Ordinal);

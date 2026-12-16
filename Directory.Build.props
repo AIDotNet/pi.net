@@ -136,6 +136,10 @@
       与配套 ILCompiler，产物仍是自包含原生映像，运行时不依赖该补丁。
     -->
     <TargetLatestRuntimePatch>true</TargetLatestRuntimePatch>
+    <!-- 本机离线时 TargetLatestRuntimePatch 仍取到 SDK 自带的 10.0.12 ILCompiler（GHSA-p3jp-9v83-76w9）；
+         显式钉到已修补且本地已缓存的 10.0.14 runtime pack / ILCompiler，产物仍是自包含原生映像。 -->
+    <RuntimeFrameworkVersion Condition="'$(AotFramework)' == 'net10.0'">10.0.14</RuntimeFrameworkVersion>
+    <RuntimeFrameworkVersion Condition="'$(AotFramework)' == 'net8.0'">8.0.33</RuntimeFrameworkVersion>
     <IlcGenerateCompleteTypeMetadata>true</IlcGenerateCompleteTypeMetadata>
     <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
@@ -148,7 +152,7 @@
     with -p:Version=<tag version>, and local `dotnet pack` uses it as-is.
   -->
   <PropertyGroup>
-    <Version>1.9.0</Version>
+    <Version>1.10.0</Version>
     <Authors>xuzeyu</Authors>
     <Product>Pi.NET</Product>
     <Description>Pi.NET - a .NET 8/9/10/11 port of Pi, a minimal and extensible agent harness. See https://github.com/AIDotNet/pi.net for the full package list.</Description>

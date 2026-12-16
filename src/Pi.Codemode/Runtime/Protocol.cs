@@ -26,6 +26,9 @@ public sealed record CodemodeWorkerData
 
     /// <summary><c>load()</c> 的快照：键 → JSON 文本。</summary>
     public required IReadOnlyDictionary<string, string> Store { get; init; }
+
+    /// <summary>工具可能在执行期间才到达的命名空间（prelude 的 <c>pendingJson</c>）。</summary>
+    public IReadOnlyList<string>? PendingNamespaces { get; init; }
 }
 
 /// <summary>worker 数据里的工具描述。对应 TS <c>WorkerData.tools</c> 元素。</summary>

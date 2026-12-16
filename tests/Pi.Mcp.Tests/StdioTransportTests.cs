@@ -310,4 +310,89 @@ public class StdioTransportTests
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5));
         Assert.Null(transport.Pid);
     }
+
+    /// <summary>
+    /// 上游 11fa0516c / #12979：launcher 退出后，残留 helper 持有 stdout/stderr，
+    /// close() 仍须在 deadline（grace + closeTimeout）处完成，不能永久挂住。
+    /// </summary>
+    [Fact]
+    public async Task CloseFinishesAtDeadlineWhenHelperHoldsPipesOpen()
+    {
+        const string launcher = """
+            const { spawn } = require("child_process");
+            const helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+              stdio: ["ignore", "inherit", "inherit"], detached: true,
+            });
+            process.stderr.write("helper " + helper.pid + "\n");
+            helper.unref();
+            process.stdin.resume();
+            process.stdin.on("end", () => process.exit(0));
+            """;
+        var transport = new StdioTransport(new StdioTransportOptions
+        {
+            Command = NodePath(),
+            Args = ["-e", launcher],
+            Stderr = "pipe",
+            CloseTimeoutMs = 100,
+        });
+        var closeEvents = 0;
+        using var listener = transport.OnClose(() => closeEvents++);
+        await transport.StartAsync();
+
+        int? helper = null;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (helper is null && DateTime.UtcNow < deadline)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(transport.Stderr, @"helper (\d+)");
+            if (match.Success) helper = int.Parse(match.Groups[1].Value);
+            else await Task.Delay(20);
+        }
+        Assert.NotNull(helper);
+
+        try
+        {
+            var started = DateTime.UtcNow;
+            await transport.CloseAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            var elapsed = DateTime.UtcNow - started;
+            Assert.True(elapsed >= TimeSpan.FromMilliseconds(200), $"closed too early: {elapsed}");
+            Assert.Equal(1, closeEvents);
+        }
+        finally
+        {
+            try { System.Diagnostics.Process.GetProcessById(helper.Value).Kill(entireProcessTree: true); }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// 上游 06034b155 / #12980：宿主未 close 就退出时，跟踪中的服务器树仍被终止。
+    /// </summary>
+    [Fact]
+    public async Task KillLiveServers_TerminatesTrackedProcessTree()
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = NodePath(),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add("-e");
+        psi.ArgumentList.Add("setInterval(() => {}, 1000)");
+        var process = System.Diagnostics.Process.Start(psi)!;
+        StdioTransport.TrackForTests(process.Id);
+        try
+        {
+            Assert.False(process.HasExited);
+            StdioTransport.KillLiveServersForTests();
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(process.HasExited);
+        }
+        finally
+        {
+            StdioTransport.UntrackForTests(process.Id);
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            process.Dispose();
+        }
+    }
+
 }

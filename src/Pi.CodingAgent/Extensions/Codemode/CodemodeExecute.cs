@@ -830,12 +830,81 @@ public static class CodemodeExecute
             });
         }
 
+        // 上游 d3a56cf94：脚本可调用尚未到达的命名空间的工具；等待期间先显示 running 行，
+        // 超时后区分「失败 / 仍在连接 / 无此工具」并列出已有工具。
+        IReadOnlyList<PendingNamespace> pendingEntries = options.GetPendingNamespaces?.Invoke() ?? [];
+        var pending = new PendingCalls(pendingEntries);
+        var pendingNames = pending.Names;
+        Func<string, JsonNode?, CodemodeToolContext, Task<JsonNode?>>? executePending = null;
+        if (pendingEntries.Count > 0 && ctx is not null)
+        {
+            var toolCtx = ctx;
+            executePending = async (name, argsJson, callContext) =>
+            {
+                var entry = pending.EntryFor(name)
+                    ?? throw new InvalidOperationException($"Tool \"{name}\" is not under a pending namespace");
+                var record = new CodemodeToolApi.CodemodeNestedCall
+                {
+                    Id = $"{toolCallId}/?",
+                    Name = name,
+                    Args = PreviewArgs(argsJson),
+                    Status = CodemodeToolApi.NestedCallStatus.Running,
+                };
+                calls.Add(record);
+                await PublishAsync().ConfigureAwait(false);
+                var callStartedAt = Stopwatch.GetTimestamp();
+                try
+                {
+                    await pending.WaitFor([entry.Namespace.Name], callContext.Signal).ConfigureAwait(false);
+                    var ns = entry.Namespace.Name;
+                    var members = toolCtx.Tools
+                        .Where(tool => tool.Name.StartsWith(ns + "__", StringComparison.Ordinal))
+                        .ToList();
+                    var rest = name[(ns.Length + 2)..];
+                    var tool = CodemodeNames.FindToolNamed(
+                        members, candidate => candidate.Name[(ns.Length + 2)..], rest)
+                        ?? throw new InvalidOperationException(pending.Unavailable(name, entry,
+                            members.Select(candidate => candidate.Name).ToList()));
+                    record = record with { Name = tool.Name };
+                    calls[^1] = record;
+                    var outcome = await toolCtx.ExecuteTool(
+                        tool.Name, argsJson,
+                        new ExecuteToolOptions { Signal = callContext.Signal }).ConfigureAwait(false);
+                    record.Id = outcome.ToolCall.Id;
+                    record.DurationMs = ElapsedMs(callStartedAt);
+                    record.Status = outcome.IsError
+                        ? (callContext.Signal.IsCancellationRequested
+                            ? CodemodeToolApi.NestedCallStatus.Cancelled
+                            : CodemodeToolApi.NestedCallStatus.Error)
+                        : CodemodeToolApi.NestedCallStatus.Ok;
+                    if (outcome.IsError)
+                    {
+                        var text = TextOf(outcome.Result);
+                        record.Error = TruncateText(
+                            text.Length > 0 ? text : $"Tool \"{tool.Name}\" failed", ErrorPreviewChars);
+                    }
+                    await PublishAsync().ConfigureAwait(false);
+                    return ToScriptValue(tool, outcome);
+                }
+                catch (Exception error)
+                {
+                    record.DurationMs = ElapsedMs(callStartedAt);
+                    record.Status = callContext.Signal.IsCancellationRequested
+                        ? CodemodeToolApi.NestedCallStatus.Cancelled
+                        : CodemodeToolApi.NestedCallStatus.Error;
+                    record.Error = TruncateText(error.Message, ErrorPreviewChars);
+                    await PublishAsync().ConfigureAwait(false);
+                    throw;
+                }
+            };
+        }
+
         var sandbox = new CodemodeSandbox(new CodemodeSandboxOptions
         {
             Tools = sandboxTools,
             Globals =
             [
-                .. CreateDiscoveryGlobals(callable, samples, options),
+                .. CreateDiscoveryGlobals(callable, samples, options, pending),
                 .. options.Models == true && ctx is not null
                     ? CreateModelGlobals(
                         new CodemodeToolApi.ModelRegistryRuntime(ctx.ModelRegistry),
@@ -858,7 +927,13 @@ public static class CodemodeExecute
             var store = ctx is not null ? ReadCodemodeStore(ctx.SessionManager.Entries) : null;
             result = await sandbox.ExecuteAsync(
                 parsed.Code,
-                new CodemodeExecuteOptions { Signal = signal, Store = store }).ConfigureAwait(false);
+                new CodemodeExecuteOptions
+                {
+                    Signal = signal,
+                    Store = store,
+                    PendingNamespaces = pendingNames,
+                    ExecutePending = executePending,
+                }).ConfigureAwait(false);
         }
         finally
         {
@@ -956,8 +1031,26 @@ public static class CodemodeExecute
     private static List<CodemodeTool> CreateDiscoveryGlobals(
         IReadOnlyList<AgentTool> tools,
         IReadOnlyDictionary<string, string> samples,
-        CodemodeToolApi.CodemodeToolOptions options)
+        CodemodeToolApi.CodemodeToolOptions options,
+        PendingCalls? pending = null)
     {
+        // 点名 pending 命名空间的查找要先等它就绪；跨命名空间搜索不等待，立即回答。
+        static Func<JsonNode?, CodemodeToolContext, Task<JsonNode?>> WithPendingWait(
+            string global, PendingCalls? pending,
+            Func<JsonNode?, CodemodeToolContext, Task<JsonNode?>> inner)
+            => async (args, context) =>
+            {
+                if (pending is not null)
+                {
+                    var named = pending.NamedNamespaces(
+                        global, args is JsonArray array ? [.. array] : []);
+                    if (named.Count > 0)
+                    {
+                        await pending.WaitFor(named, context.Signal).ConfigureAwait(false);
+                    }
+                }
+                return await inner(args, context).ConfigureAwait(false);
+            };
         var ranker = new ToolSearchApi.Bm25Ranker();
         JsonObject Entry(string name) => new()
         {
@@ -973,7 +1066,7 @@ public static class CodemodeExecute
             {
                 Name = "searchTools",
                 Spread = true,
-                Execute = (args, _) =>
+                Execute = WithPendingWait("searchTools", pending, (args, _) =>
                 {
                     var pair = ArgsAsArray(args);
                     var query = pair.Count > 0 ? pair[0] : null;
@@ -1014,16 +1107,22 @@ public static class CodemodeExecute
                             namespaceFilter is null ? pair.Namespace : null))
                         .ToList();
                     var matches = ranker.Rank(GetString(query)!, documents, limit);
-                    return Task.FromResult<JsonNode?>(
-                        new JsonArray([.. matches.Select(match => (JsonNode?)Entry(match.Name))]));
-                },
+                    var results = new JsonArray([.. matches.Select(match => (JsonNode?)Entry(match.Name))]);
+                    // 上游 namedNamespaces：跨命名空间搜索不等待，但要说明没搜到的 connecting 命名空间。
+                    var note = namespaceFilter is null ? pending?.ConnectingNote() : null;
+                    if (!string.IsNullOrEmpty(note))
+                    {
+                        results.Add(new JsonObject { ["name"] = "(connecting)", ["description"] = note });
+                    }
+                    return Task.FromResult<JsonNode?>(results);
+                }),
             },
             // 上游 1.9.0：api() 是脚本查找命名空间/工具的主入口，按名称、命名空间成员或搜索查询返回紧凑签名。
             new CodemodeTool
             {
                 Name = "api",
                 Spread = true,
-                Execute = (args, _) =>
+                Execute = WithPendingWait("api", pending, (args, _) =>
                 {
                     var pair = ArgsAsArray(args);
                     var queryNode = pair.Count > 0 ? pair[0] : null;
@@ -1083,13 +1182,13 @@ public static class CodemodeExecute
                     var matches = ranker.Rank(text, documents, 20);
                     return Task.FromResult<JsonNode?>(
                         new JsonArray([.. matches.Select(match => (JsonNode?)Entry(match.Name))]));
-                },
+                }),
             },
             new CodemodeTool
             {
                 Name = "describeTool",
                 Spread = true,
-                Execute = (args, _) =>
+                Execute = WithPendingWait("describeTool", pending, (args, _) =>
                 {
                     var pair = ArgsAsArray(args);
                     var name = pair.Count > 0 ? pair[0] : null;
@@ -1106,13 +1205,13 @@ public static class CodemodeExecute
                         ? JsonValue.Create(sample)
                         : null;
                     return Task.FromResult(value);
-                },
+                }),
             },
             new CodemodeTool
             {
                 Name = "describeNamespace",
                 Spread = true,
-                Execute = (args, _) =>
+                Execute = WithPendingWait("describeNamespace", pending, (args, _) =>
                 {
                     var pair = ArgsAsArray(args);
                     var name = pair.Count > 0 ? pair[0] : null;
@@ -1156,7 +1255,7 @@ public static class CodemodeExecute
                     }
 
                     return Task.FromResult(value);
-                },
+                }),
             },
         ];
     }

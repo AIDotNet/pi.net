@@ -573,6 +573,8 @@ public partial class AgentSession
             SelectedTools = [.. ApplyToolLoadout(options.SelectedTools).Select(tool => tool.Name)],
             // 工具列表与规则必须与请求携带的声明一致。
             HiddenTools = [.. _hiddenDeclarations],
+            // 模型可能在 options 构建后又变了（setModel/cycleModel/扩展）：请求前重新取当前模型。
+            Model = PromptModel(),
         };
 
         var sections = SystemPromptApi.DiffSystemPromptSections(

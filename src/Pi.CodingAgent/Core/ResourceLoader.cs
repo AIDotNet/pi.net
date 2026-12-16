@@ -188,6 +188,8 @@ public sealed class DefaultResourceLoader
     /// <summary>对应 TS <c>loadProjectContextFiles</c>。</summary>
     public static IReadOnlyList<ContextFile> LoadProjectContextFiles(string cwd, string agentDir)
     {
+        // 上游 ef78485a9 / #13027：按 realpath + 平台大小写去重；agent 目录可能经符号链接或
+        // 不同大小写指向同一祖先文件，首次找到的路径仍然保留用于展示。
         var resolvedCwd = Paths.ResolvePath(cwd);
         var resolvedAgentDir = Paths.ResolvePath(agentDir);
         var files = new List<ContextFile>();
@@ -197,7 +199,7 @@ public sealed class DefaultResourceLoader
         if (global is not null)
         {
             files.Add(global);
-            seen.Add(global.Path);
+            seen.Add(SourceInfos.GetResourcePathKey(global.Path));
         }
 
         var shadowed = FindShadowedContextFile(resolvedCwd);
@@ -209,7 +211,7 @@ public sealed class DefaultResourceLoader
             var isShadowed = shadowed is not null
                 && context is not null
                 && IsShadowedContextFile(current, context.Path, shadowed);
-            if (context is not null && !isShadowed && seen.Add(context.Path))
+            if (context is not null && !isShadowed && seen.Add(SourceInfos.GetResourcePathKey(context.Path)))
             {
                 ancestors.Insert(0, context);
             }

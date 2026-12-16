@@ -85,6 +85,12 @@ public sealed record LlamaServerProps
     public bool? ModelsAutoload { get; init; }
 
     public string? ChatTemplate { get; init; }
+
+    /// <summary>
+    /// 上游 #12992：<c>chat_template_caps.reasoning_effort_levels</c>，模板声明的推理档位。
+    /// 有值时模型恰好提供这些档位，且档位本身也会打开 thinking。
+    /// </summary>
+    public IReadOnlyList<string>? ReasoningEffortLevels { get; init; }
 }
 
 /// <summary>Port of the TS <c>LlamaProgress</c>.</summary>

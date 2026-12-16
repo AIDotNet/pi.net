@@ -506,7 +506,7 @@ public class McpExtensionTests
         Assert.False(McpExtension.HasReachingTool([Tool("other", true)], "codemode"));
         Assert.False(McpExtension.HasReachingTool([], "tool_search"));
 
-        // 端口自带的 codemode / tool_search 都声明了，所以照旧会被自动激活。
+        // 端口自带的 codemode / tool_search 都声明了 reachesTools，所以照旧会被自动激活。
         Assert.True(McpExtension.HasReachingTool(
             [new ToolInfo
             {
@@ -536,7 +536,8 @@ public class McpExtensionTests
         // A tool that does not reach other tools declares nothing and waits for nothing.
         var search = CodemodeToolApi.CreateCodemodeToolDefinition().ReachesTools;
         Assert.NotNull(search);
-        Assert.True(McpExtension.ReachesServer(
+        // codemode 现在不声明触达的工具，MCP 服务器不再依据脚本源码自动激活。
+        Assert.False(McpExtension.ReachesServer(
             search!(new Dictionary<string, object?> { ["code"] = "await searchTools('x')" }), "docs"));
         Assert.False(McpExtension.ReachesServer(
             search!(new Dictionary<string, object?> { ["code"] = "return 1" }), "docs"));
@@ -1197,4 +1198,34 @@ public class McpExtensionTests
         public Task<string?> RedirectUrlAsync(string title, string authorizationUrl, CancellationToken signal) =>
             Task.FromResult<string?>(null);
     }
+
+    /// <summary>上游 d3a56cf94：连接中且工具未声明给模型的服务器声明为 pending namespace（会话级共享）。</summary>
+    [Fact]
+    public async Task ConnectingServer_IsDeclaredAsPendingNamespace()
+    {
+        var runtime = ExtensionLoader.CreateExtensionRuntime();
+        var blocking = Answered();
+        var options = Harness.TestOptions(new LoadedMcpConfig(
+            [RawEntry("late", StdioConfig)], [])) with { CreateTransport = (_, _, _) => blocking };
+        var extension = await ExtensionLoader.LoadExtensionFromFactory(
+            McpExtension.CreateMcpExtension(options), Root, EventBusController.CreateEventBus(), runtime);
+        var modelRuntime = await ModelRuntime.CreateAsync(new CreateModelRuntimeOptions
+        {
+            Credentials = new InMemoryCredentialStore(),
+            ModelsPathDisabled = true,
+            ModelsStore = new InMemoryCodingAgentModelsStore(),
+            RefreshOnCreate = false,
+            Env = _ => null,
+            AuthContext = new StubAuthContext(_ => null),
+        });
+        var runner = new ExtensionRunner([extension], runtime, Root, new StubSessionManager(),
+            new ModelRegistry(modelRuntime));
+        runner.BindCore(DefaultActions(), DefaultContextActions());
+        await runner.EmitAsync(new ExtensionEvent.SessionStart("startup"));
+
+        var entry = Assert.Single(runtime.PendingNamespaces.Values);
+        Assert.Equal("mcp__late", entry.Namespace.Name);
+        Assert.True(entry.Namespace.Pending);
+    }
+
 }

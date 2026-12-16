@@ -54,6 +54,8 @@ internal sealed class ExtensionRuntimeImpl : IExtensionRuntime
     public IList<PendingVirtualModelRegistration> PendingVirtualModelRegistrations { get; } = [];
 
     public McpServerRegistry McpServers { get; } = new();
+    public IDictionary<string, PendingNamespace> PendingNamespaces { get; } =
+        new Dictionary<string, PendingNamespace>(StringComparer.Ordinal);
 
     /// <summary>The bound actions, or a throw when the runner has not bound yet.</summary>
     private ExtensionActions Actions => actions ?? throw NotInitialized();
@@ -339,6 +341,21 @@ internal sealed class ExtensionApiImpl : IExtensionApi
         extension.Tools[tool.Name] = new RegisteredTool { Definition = tool, SourceInfo = extension.SourceInfo };
         runtime.RefreshTools();
     }
+
+    public void RegisterPendingNamespace(ToolNamespace ns, Task ready)
+    {
+        AssertActive();
+        runtime.PendingNamespaces[ns.Name] = new PendingNamespace
+        {
+            Namespace = ns with { Pending = true },
+            Ready = ready,
+        };
+        runtime.RefreshTools();
+    }
+
+    public IReadOnlyList<PendingNamespace> GetPendingNamespaces()
+        // 上游 getPendingNamespaces()：只返回仍 pending 的（ready 已完成的算就绪）。
+        => [.. runtime.PendingNamespaces.Values.Where(entry => !entry.Ready.IsCompleted)];
 
     public void RegisterCommand(string name, CommandRegistration options)
     {

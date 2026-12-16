@@ -351,6 +351,66 @@ public class AnthropicMessagesWireTests
     }
 
     [Fact]
+    public void OAuthKeepsToolNamesWhenClaudeCodeToolNamesDisabled()
+    {
+        // #13015：claudeCodeToolNames=false 时 OAuth 请求保留工具原名，但 Claude Code 身份/beta 不变。
+        var parameters = AnthropicMessages.BuildParams(
+            Spec(),
+            new TranscriptContext([SystemWithTools("be brief", ReadTool()), Messages.UserText("hi")]),
+            true,
+            new SimpleStreamOptions(ApiKey: "sk-ant-oat-test"),
+            claudeCodeToolNames: false);
+
+        var system = Arr(parameters["system"]);
+        Assert.Equal("You are Claude Code, Anthropic's official CLI for Claude.", Str(system[0], "text"));
+        Assert.Equal("read", Str(Arr(parameters["tools"])[0], "name"));
+        var betas = Arr(parameters["betas"]).Select(node => node!.GetValue<string>()).ToList();
+        Assert.Contains("claude-code-20250219", betas);
+        Assert.Contains("oauth-2025-04-20", betas);
+    }
+
+    [Fact]
+    public void OAuthPerRequestOptionDisablesRenaming()
+    {
+        var parameters = AnthropicMessages.BuildParams(
+            Spec(),
+            new TranscriptContext([SystemWithTools("be brief", ReadTool()), Messages.UserText("hi")]),
+            true,
+            new SimpleStreamOptions(ApiKey: "sk-ant-oat-test") { ClaudeCodeToolNames = false });
+
+        Assert.Equal("read", Str(Arr(parameters["tools"])[0], "name"));
+    }
+
+    [Fact]
+    public void NonOAuthToolNamesUnaffectedByClaudeCodeToolNamesOption()
+    {
+        var parameters = AnthropicMessages.BuildParams(
+            Spec(),
+            new TranscriptContext([SystemWithTools("be brief", ReadTool()), Messages.UserText("hi")]),
+            false,
+            new SimpleStreamOptions(ApiKey: "sk-ant"));
+
+        Assert.Equal("read", Str(Arr(parameters["tools"])[0], "name"));
+    }
+
+    [Fact]
+    public void ProviderSettingsMerge_RequestOptionTakesPrecedence()
+    {
+        // provider 级 claudeCodeToolNames:false 注入请求；请求自身显式值优先。
+        var settings = new AnthropicMessages.AnthropicMessagesSettings(ClaudeCodeToolNames: false);
+        var injected = LazyApis.MergeAnthropicSettings(settings, new SimpleStreamOptions(ApiKey: "sk-ant-oat"));
+        Assert.False(injected!.ClaudeCodeToolNames);
+
+        var overridden = LazyApis.MergeAnthropicSettings(
+            settings, new SimpleStreamOptions(ApiKey: "sk-ant-oat") { ClaudeCodeToolNames = true });
+        Assert.True(overridden!.ClaudeCodeToolNames);
+
+        var noSettings = LazyApis.MergeAnthropicSettings(
+            null, new SimpleStreamOptions(ApiKey: "sk-ant-oat") { ClaudeCodeToolNames = false });
+        Assert.False(noSettings!.ClaudeCodeToolNames);
+    }
+
+    [Fact]
     public void EmitsServerFallbacks()
     {
         var spec = Spec(compat: JsonNode.Parse("""

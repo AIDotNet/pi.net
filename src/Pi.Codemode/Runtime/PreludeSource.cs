@@ -46,7 +46,7 @@ public static class CodemodePrelude
     /// <c>TrimEnd</c> 去掉，取值与 TS 常量逐字节一致。
     /// </summary>
     public static readonly string Source = """
-(function (bridge, toolsJson, globalsJson, storeJson) {
+(function (bridge, toolsJson, globalsJson, storeJson, pendingJson) {
 	"use strict";
 	const stringify = JSON.stringify;
 	const parse = JSON.parse;
@@ -172,35 +172,92 @@ public static class CodemodePrelude
 	// 上游 1.9.0：命名空间成员访问 —— tools.mcp__radius.members_list() 与 tools.mcp.radius.members_list()
 // 都解析为 tools.mcp__radius__members_list()。命名空间本身不出现在 tools/ALL_TOOLS 列表里。
 const toolNames = allTools.map((tool) => tool.name);
+// 上游 d3a56cf94：成员按 `__` 分段比较（忽略大小写/标点）；既有命名空间下的工具也按此匹配，
+// 且匹配到工具的成员优先于其下的命名空间。
+const segmentsOf = (name) => name.split("__").map(comparable);
+const startsWith = (segments, start) => start.every((segment, index) => segments[index] === segment);
+const toolSegments = toolNames.map(segmentsOf);
+// Pending namespaces: a member that `tools` lacks resolves to a call by the namespace name
+// plus the rest as written; the host resolves it when called.
+const pendingNames = parse(pendingJson);
+function pendingOf(prefix) {
+        if (pendingNames.length === 0) return undefined;
+        const parts = segmentsOf(prefix);
+        let under, underSegs;
+        for (const ns of pendingNames) {
+                const segs = segmentsOf(ns);
+                const common = Math.min(parts.length, segs.length);
+                let isPrefix = true;
+                for (let i = 0; i < common; i++) { if (parts[i] !== segs[i]) { isPrefix = false; break; } }
+                if (isPrefix && (underSegs === undefined || segs.length > underSegs.length)) {
+                        under = ns;
+                        underSegs = segs;
+                }
+        }
+        if (under === undefined) return undefined;
+        const atTool = parts.length > underSegs.length;
+        const rest = prefix.split("__").slice(underSegs.length).join("__");
+        const target = atTool
+                ? caller("call", under + "__" + rest)
+                : () => { throw new TypeErrorCtor("tools." + prefix + " is a namespace, not a tool"); };
+        return new Proxy(target, {
+                get(object, property, receiver) {
+                        if (typeof property !== "string" || property === "then" || property === "toJSON") return undefined;
+                        const nested = pendingOf(prefix + "__" + property);
+                        return nested === undefined ? Reflect.get(object, property, receiver) : nested;
+                },
+        });
+}
 function namespaceMembers(prefix) {
         const tree = Object.create(null);
         let count = 0;
-        for (const name of toolNames) {
-                if (!name.startsWith(prefix + "__")) continue;
+        const segments = segmentsOf(prefix);
+        const keys = new Set();
+        toolNames.forEach((name, index) => {
+                if (toolSegments[index].length <= segments.length || !startsWith(toolSegments[index], segments)) return;
+                const key = name.split("__").slice(segments.length).join("__");
+                if (keys.has(key)) return;
+                keys.add(key);
                 count++;
-                const rest = name.slice(prefix.length + 2).split("__");
+                const rest = key.split("__");
                 let node = tree;
                 for (let i = 0; i < rest.length - 1; i++) {
                         if (!node[rest[i]]) node[rest[i]] = Object.create(null);
                         node = node[rest[i]];
                 }
                 node[rest[rest.length - 1]] = tools[name];
-        }
-        if (count === 0) return null;
-        // 冻结每一层（浅层足够：成员是冻结函数/嵌套对象）。
-        const freezeTree = (node) => {
+        });
+        if (count === 0) return pendingOf(prefix);
+        // 每层的成员键按 comparable 归一化，tools.MCP.Docs.Search 与 tools.mcp.docs.search 等价。
+        const normalizeTree = (node, label) => {
+                const normalized = Object.create(null);
                 for (const key of Object.keys(node)) {
-                        if (typeof node[key] === "object" && node[key] !== null) freezeTree(node[key]);
+                        const value = node[key];
+                        normalized[comparable(key)] = (typeof value === "object" && value !== null)
+                                ? normalizeTree(value, label + "." + key) : value;
                 }
-                return Object.freeze(node);
+                return Object.freeze(new Proxy(normalized, {
+                        get(object, property, receiver) {
+                                if (typeof property !== "string" || property === "then" || property === "toJSON") {
+                                        return Reflect.get(object, property, receiver);
+                                }
+                                const key = comparable(property);
+                                if (key in object) return Reflect.get(object, key, receiver);
+                                throw new TypeErrorCtor(label + "." + property + " does not exist. Check for a member with \"" + property + "\" in " + label + ".");
+                        },
+                }));
         };
-        return freezeTree(tree);
+        return normalizeTree(tree, "tools." + prefix);
 }
 const toolsWithNamespaces = new Proxy(toolsProxy, {
         get(object, property, receiver) {
                 if (typeof property !== "string") return Reflect.get(object, property, receiver);
-                // 命名空间要先于 guard 的「未知成员抛错」检查：tools.mcp__radius.members_list() /
-                // tools.mcp.radius.members_list() 都不是真实工具名，不能让 guard 先抛。
+                // 匹配到工具（含忽略大小写/标点的可比名）优先于其下的命名空间。
+                const wanted = comparable(property);
+                if (toolNames.some((name) => comparable(name) === wanted)) {
+                        return Reflect.get(object, property, receiver);
+                }
+                // 命名空间要先于 guard 的「未知成员抛错」检查。
                 const ns = namespaceMembers(property);
                 if (ns) return ns;
                 return Reflect.get(object, property, receiver);

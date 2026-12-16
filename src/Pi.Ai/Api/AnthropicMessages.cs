@@ -169,6 +169,15 @@ public static class AnthropicMessages
     }
 
     /// <summary>
+    /// 每次请求默认设置。对应 TS <c>AnthropicMessagesSettings</c>：请求自身的选项优先（#13015）。
+    /// </summary>
+    public sealed record AnthropicMessagesSettings(bool? ClaudeCodeToolNames = null);
+
+    /// <summary>OAuth token 下是否重命名工具。请求显式 <c>claudeCodeToolNames: false</c> 时保留原名（#13015）。</summary>
+    private static bool ShouldRenameTools(bool isOAuthToken, SimpleStreamOptions? options)
+        => isOAuthToken && options?.ClaudeCodeToolNames != false;
+
+    /// <summary>
     /// 构建请求参数。对应 TS <c>buildParams</c>（<c>betas</c> 以数组返回，HTTP 层转成头）。
     /// </summary>
     public static JsonObject BuildParams(
@@ -176,8 +185,10 @@ public static class AnthropicMessages
         TranscriptContext context,
         bool isOAuthToken,
         SimpleStreamOptions? options,
-        AnthropicMessagesCompat? compat = null)
-        => BuildParamsForRequest(model, context, isOAuthToken, options, compat).Params;
+        AnthropicMessagesCompat? compat = null,
+        bool? claudeCodeToolNames = null)
+        => BuildParamsForRequest(
+            model, context, isOAuthToken, options, compat, claudeCodeToolNames: claudeCodeToolNames).Params;
 
     /// <summary>请求参数与「是否含 <c>strict: "prefer"</c> 工具」的打包结果。</summary>
     /// <param name="Params">请求体。</param>
@@ -199,16 +210,18 @@ public static class AnthropicMessages
         SimpleStreamOptions? options,
         AnthropicMessagesCompat? compat = null,
         bool disablePreferredStrictTools = false,
-        bool messageThreads = false)
+        bool messageThreads = false,
+        bool? claudeCodeToolNames = null)
     {
         compat ??= GetCompat(model);
+        var renameTools = claudeCodeToolNames ?? ShouldRenameTools(isOAuthToken, options);
         var hasPreferredStrictTools = false;
 
         // 建立工具定义时顺便记下「有没有真的以 strict 发出的 prefer 工具」——只有它们能降级重试。
         JsonArray ConvertDefinitions(IReadOnlyList<ToolDefinition>? toolsToConvert, JsonObject? cache)
         {
             var definitions = ConvertTools(
-                toolsToConvert, isOAuthToken, compat.SupportsEagerToolInputStreaming,
+                toolsToConvert, renameTools, compat.SupportsEagerToolInputStreaming,
                 compat.SupportsStrictTools, cache, disablePreferredStrictTools);
             if (toolsToConvert is not null && HasPreferredStrictTool(definitions, toolsToConvert))
             {
@@ -238,7 +251,7 @@ public static class AnthropicMessages
 
         var converted = ConvertMessagesCore(
             conversationMessages,
-            isOAuthToken,
+            renameTools,
             cacheControl,
             compat.AllowEmptySignature,
             compat.SupportsMidConvoEffort ? model.Provider : null,
@@ -415,13 +428,13 @@ public static class AnthropicMessages
     internal static JsonArray ConvertReplyForThread(
         AssistantMessage output,
         ModelSpec model,
-        bool isOAuthToken,
+        bool claudeCodeToolNames,
         bool allowEmptySignature)
     {
         var transformed = TransformMessages.Transform(
             [output], model, (id, _, _) => NormalizeToolCallId(id));
         var converted = ConvertMessagesCore(
-            transformed, isOAuthToken, null, allowEmptySignature, null, null);
+            transformed, claudeCodeToolNames, null, allowEmptySignature, null, null);
         var result = new JsonArray();
         foreach (var message in converted.Messages)
         {
@@ -437,7 +450,7 @@ public static class AnthropicMessages
 
     private static ConvertedMessages ConvertMessagesCore(
         IReadOnlyList<ChatMessage> transformedMessages,
-        bool isOAuthToken,
+        bool claudeCodeToolNames,
         JsonObject? cacheControl,
         bool allowEmptySignature,
         string? managedProvider,
@@ -486,7 +499,7 @@ public static class AnthropicMessages
                             ["tool"] = new JsonObject
                             {
                                 ["type"] = "tool_reference",
-                                ["name"] = isOAuthToken ? ToClaudeCodeName(name) : name,
+                                ["name"] = claudeCodeToolNames ? ToClaudeCodeName(name) : name,
                             },
                         });
                     }
@@ -622,7 +635,7 @@ public static class AnthropicMessages
                             {
                                 ["type"] = "tool_use",
                                 ["id"] = toolCall.Id,
-                                ["name"] = isOAuthToken ? ToClaudeCodeName(toolCall.Name) : toolCall.Name,
+                                ["name"] = claudeCodeToolNames ? ToClaudeCodeName(toolCall.Name) : toolCall.Name,
                                 ["input"] = ToJsonNode(toolCall.Arguments),
                             });
                             break;
@@ -888,7 +901,7 @@ public static class AnthropicMessages
 
     private static JsonArray ConvertTools(
         IReadOnlyList<ToolDefinition>? tools,
-        bool isOAuthToken,
+        bool claudeCodeToolNames,
         bool supportsEagerToolInputStreaming,
         bool supportsStrictTools,
         JsonObject? cacheControl,
@@ -937,7 +950,7 @@ public static class AnthropicMessages
 
             var definition = new JsonObject
             {
-                ["name"] = isOAuthToken ? ToClaudeCodeName(tool.Name) : tool.Name,
+                ["name"] = claudeCodeToolNames ? ToClaudeCodeName(tool.Name) : tool.Name,
                 ["description"] = tool.Description,
                 ["input_schema"] = inputSchema,
             };
@@ -1109,6 +1122,7 @@ public static class AnthropicMessages
                 }
 
                 var isOAuth = IsOAuthToken(apiKey);
+                var claudeCodeToolNames = ShouldRenameTools(isOAuth, options);
                 var isCopilot = model.Provider == "github-copilot";
                 var cacheRetention = ResolveCacheRetention(options?.CacheRetention, options?.Env);
                 var cacheSessionId = cacheRetention == "none" ? null : options?.SessionId;
@@ -1162,7 +1176,7 @@ public static class AnthropicMessages
                     signal.ThrowIfCancellationRequested();
                     var built = BuildParamsForRequest(
                         model, normalizedContext, isOAuth, options, compat, disablePreferredStrictTools,
-                        messageThreads: threadSessionId is not null);
+                        messageThreads: threadSessionId is not null, claudeCodeToolNames: claudeCodeToolNames);
                     payload = built.Params;
                     if (options?.OnPayload is { } onPayload)
                     {
@@ -1427,7 +1441,7 @@ public static class AnthropicMessages
                                         Kind = "toolCall",
                                         ContentIndex = contentIndex,
                                         ToolId = contentBlock.Str("id") ?? "",
-                                        ToolName = isOAuth
+                                        ToolName = claudeCodeToolNames
                                             ? FromClaudeCodeName(contentBlock.Str("name") ?? "", currentTools)
                                             : contentBlock.Str("name") ?? "",
                                         Arguments = contentBlock.Obj("input")?.DeepClone() as JsonObject
@@ -1611,7 +1625,8 @@ public static class AnthropicMessages
                 if (usedThread is not null)
                 {
                     AnthropicMessageThreads.RecordThreadReply(
-                        model, usedThread, payload, output.Snapshot(), isOAuth, compat.AllowEmptySignature);
+                        model, usedThread, payload, output.Snapshot(), claudeCodeToolNames,
+                        compat.AllowEmptySignature);
                 }
 
                 var final = output.Snapshot();

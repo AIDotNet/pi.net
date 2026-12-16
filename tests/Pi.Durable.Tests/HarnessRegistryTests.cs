@@ -380,4 +380,22 @@ public class HarnessRegistryTests
         Shown = new Dictionary<string, string>(),
         Read = null!,
     };
+
+    /// <summary>上游 72a81685f：tag:false 的段 key 可为任意非空文本（如文件路径）。</summary>
+    [Fact]
+    public void Registry_UntaggedSectionTakesAnyNonEmptyKey()
+    {
+        var registry = Registry.CreateRegistry();
+        var extension = Ext("files", sections: [Section("/repo/AGENTS.md", "<file>…</file>", tag: false)]);
+        registry.Install(extension);
+        Assert.Contains(extension, registry.Snapshot().Installed());
+    }
+
+    /// <summary>上游 d3a56cf94：pi.tool 任务定义升到 version 5。</summary>
+    [Fact]
+    public void ToolTask_IsVersion5()
+    {
+        Assert.Equal(5, ToolTask.Instance.Definition.Version);
+    }
+
 }

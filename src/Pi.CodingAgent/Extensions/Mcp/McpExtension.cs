@@ -928,8 +928,13 @@ public static partial class McpExtension
                     tokensAtSignIn.Remove(connection);
                 }
 
-                await Task.WhenAll(signedIn.Select(connection => SwallowAsync(connection.ReconnectAsync())))
-                    .ConfigureAwait(false);
+                await Task.WhenAll(signedIn.Select(connection =>
+                {
+                    var attempt = SwallowAsync(connection.ReconnectAsync());
+                    var server = servers.FirstOrDefault(candidate => ReferenceEquals(candidate.Connection, connection));
+                    if (server is not null) DeclarePendingReconnect(server, attempt);
+                    return attempt;
+                })).ConfigureAwait(false);
                 EnsureDiscoveryActive(ctx);
             }
 
@@ -982,6 +987,50 @@ public static partial class McpExtension
             }
 
             /**
+             * 上游 d3a56cf94：连接期间把工具未声明给模型的服务器声明为 pending namespace，
+             * 让 codemode 脚本能在工具注册前按名调用；`ready` 以未就绪的原因失败。
+             */
+            void DeclarePending(McpServer server, Task attempt)
+            {
+                if (!HasIndirectTools(server.Entry)) return;
+                var description = server.Entry.Config.Description?.Trim();
+                pi.RegisterPendingNamespace(
+                    new ToolNamespace
+                    {
+                        Name = McpServers.Namespace(server.Entry.Name),
+                        Aliases = [server.Entry.Name],
+                        Description = string.IsNullOrEmpty(description) ? null : description,
+                        Instructions = server.Connection?.Instructions,
+                    },
+                    ValidatePendingAsync(server, attempt));
+            }
+
+            async Task ValidatePendingAsync(McpServer server, Task attempt)
+            {
+                await attempt.ConfigureAwait(false);
+                var connection = server.Connection;
+                if (connection?.State == McpServerState.Failed)
+                {
+                    throw new InvalidOperationException(
+                        $"MCP server \"{server.Entry.Name}\" failed: {FirstLine(connection.Error ?? "unknown error")}");
+                }
+                if (connection?.State == McpServerState.NeedsAuth)
+                {
+                    throw new InvalidOperationException(
+                        $"it needs a sign-in (/mcp login {server.Entry.Name})");
+                }
+            }
+
+            /** 重连且当前无工具时，和首次连接一样是 pending。 */
+            void DeclarePendingReconnect(McpServer server, Task attempt)
+            {
+                if ((serverTools.GetValueOrDefault(server.Entry.Name)?.Count ?? 0) == 0)
+                {
+                    DeclarePending(server, attempt);
+                }
+            }
+
+            /**
              * Connect the server in the background. `server.ready` settles when it connected or failed;
              * failures show in its state. It starts after `after`, unless disabled, replaced, or shut down
              * meanwhile.
@@ -999,6 +1048,7 @@ public static partial class McpExtension
                     && servers.Contains(server);
                 var ready = RunAsync();
                 server.Ready = SwallowAsync(ready);
+                DeclarePending(server, server.Ready);
                 return ready;
 
                 async Task RunAsync()
@@ -1157,7 +1207,9 @@ public static partial class McpExtension
                 connection.ClearChallenge();
                 try
                 {
-                    await connection.ReconnectAsync().ConfigureAwait(false);
+                    var attempt = connection.ReconnectAsync();
+                    DeclarePendingReconnect(server, SwallowAsync(attempt));
+                    await attempt.ConfigureAwait(false);
                 }
                 catch (Exception error)
                 {
@@ -1194,6 +1246,7 @@ public static partial class McpExtension
                 var previous = server.Ready;
                 var ready = RunReconnectAsync(previous);
                 server.Ready = SwallowAsync(ready);
+                DeclarePendingReconnect(server, server.Ready);
                 try
                 {
                     await ready.ConfigureAwait(false);
@@ -1835,8 +1888,21 @@ public static partial class McpExtension
             {
                 await WaitForDirectServersAsync(ctx).ConfigureAwait(false);
                 var sections = @event.SystemPromptOptions.Sections;
+                // 上游 d3a56cf94：codemode 段列出的命名空间（含 pending）不再重复列入 mcp_servers。
+                var listed = new HashSet<string>(StringComparer.Ordinal);
+                if (sections.ContainsKey(CodemodeToolApi.CodemodeToolName))
+                {
+                    foreach (var tool in pi.GetAllTools())
+                    {
+                        if (tool.Exposure is ToolExposure.Codemode or ToolExposure.Deferred
+                            && tool.Namespace is { } ns) listed.Add(ns.Name);
+                    }
+                    foreach (var entry in pi.GetPendingNamespaces()) listed.Add(entry.Namespace.Name);
+                }
                 var section = RenderServersSection(
-                    [.. servers.Select(server => new McpServerListing(server.Entry, server.Connection?.Instructions))]);
+                    [.. servers
+                        .Where(server => !listed.Contains(McpServers.Namespace(server.Entry.Name)))
+                        .Select(server => new McpServerListing(server.Entry, server.Connection?.Instructions))]);
                 if (section is not null)
                 {
                     sections[McpServersSection] = section;
