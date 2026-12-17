@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Pi.Tui;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Pi.Tui;
 internal static class LatexData
 {
     /// <summary>Command name to rendered symbol.</summary>
-    public static readonly Dictionary<string, string> Symbols = new()
+    public static readonly FrozenDictionary<string, string> Symbols = new Dictionary<string, string>()
     {
         ["alpha"] = "α",
         ["beta"] = "β",
@@ -235,10 +237,10 @@ internal static class LatexData
         ["lceil"] = "⌈",
         ["rceil"] = "⌉",
         ["colon"] = ":",
-    };
+    }.ToFrozenDictionary();
 
     /// <summary>Operators rendered as their own name (sin, lim, ...).</summary>
-    public static readonly HashSet<string> NamedOperators = new()
+    public static readonly FrozenSet<string> NamedOperators = new HashSet<string>()
     {
         "arccos",
         "arcsin",
@@ -272,10 +274,10 @@ internal static class LatexData
         "sup",
         "tan",
         "tanh",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Operators that take limits.</summary>
-    public static readonly HashSet<string> LimitOperators = new()
+    public static readonly FrozenSet<string> LimitOperators = new HashSet<string>()
     {
         "argmax",
         "argmin",
@@ -288,10 +290,10 @@ internal static class LatexData
         "min",
         "projlim",
         "sup",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Large operators that take display limits.</summary>
-    public static readonly HashSet<string> DisplayLimitSymbols = new()
+    public static readonly FrozenSet<string> DisplayLimitSymbols = new HashSet<string>()
     {
         "bigcap",
         "bigcup",
@@ -309,10 +311,10 @@ internal static class LatexData
         "oint",
         "prod",
         "sum",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Relations get spacing around them.</summary>
-    public static readonly HashSet<string> RelationCommands = new()
+    public static readonly FrozenSet<string> RelationCommands = new HashSet<string>()
     {
         "Leftarrow",
         "Leftrightarrow",
@@ -402,10 +404,10 @@ internal static class LatexData
         "twoheadrightarrow",
         "uparrow",
         "vdash",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Symbol to its negated counterpart (used by <c>\not</c>).</summary>
-    public static readonly Dictionary<string, string> NegatedSymbols = new()
+    public static readonly FrozenDictionary<string, string> NegatedSymbols = new Dictionary<string, string>()
     {
         ["<"] = "≮",
         [">"] = "≯",
@@ -437,10 +439,10 @@ internal static class LatexData
         ["⇔"] = "⇎",
         ["≼"] = "⋠",
         ["≽"] = "⋡",
-    };
+    }.ToFrozenDictionary();
 
     /// <summary>Blackboard-bold letters for <c>\mathbb</c>.</summary>
-    public static readonly Dictionary<string, string> Blackboard = new()
+    public static readonly FrozenDictionary<string, string> Blackboard = new Dictionary<string, string>()
     {
         ["C"] = "ℂ",
         ["H"] = "ℍ",
@@ -449,10 +451,10 @@ internal static class LatexData
         ["Q"] = "ℚ",
         ["R"] = "ℝ",
         ["Z"] = "ℤ",
-    };
+    }.ToFrozenDictionary();
 
     /// <summary>Unicode superscript characters.</summary>
-    public static readonly Dictionary<string, string> Superscripts = new()
+    public static readonly FrozenDictionary<string, string> Superscripts = new Dictionary<string, string>()
     {
         ["0"] = "⁰",
         ["1"] = "¹",
@@ -494,10 +496,10 @@ internal static class LatexData
         ["x"] = "ˣ",
         ["y"] = "ʸ",
         ["z"] = "ᶻ",
-    };
+    }.ToFrozenDictionary();
 
     /// <summary>Unicode subscript characters.</summary>
-    public static readonly Dictionary<string, string> Subscripts = new()
+    public static readonly FrozenDictionary<string, string> Subscripts = new Dictionary<string, string>()
     {
         ["0"] = "₀",
         ["1"] = "₁",
@@ -531,10 +533,10 @@ internal static class LatexData
         ["u"] = "ᵤ",
         ["v"] = "ᵥ",
         ["x"] = "ₓ",
-    };
+    }.ToFrozenDictionary();
 
     /// <summary>Commands that emit a space.</summary>
-    public static readonly HashSet<string> SpacingCommands = new()
+    public static readonly FrozenSet<string> SpacingCommands = new HashSet<string>()
     {
         ",",
         ":",
@@ -548,19 +550,19 @@ internal static class LatexData
         "qquad",
         "thickspace",
         "thinspace",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Commands that remove the preceding space.</summary>
-    public static readonly HashSet<string> NegativeSpacingCommands = new()
+    public static readonly FrozenSet<string> NegativeSpacingCommands = new HashSet<string>()
     {
         "!",
         "negmedspace",
         "negthickspace",
         "negthinspace",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Font switches that emit nothing.</summary>
-    public static readonly HashSet<string> FontSwitchCommands = new()
+    public static readonly FrozenSet<string> FontSwitchCommands = new HashSet<string>()
     {
         "bf",
         "cal",
@@ -569,10 +571,10 @@ internal static class LatexData
         "sf",
         "sl",
         "tt",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Style commands that emit nothing.</summary>
-    public static readonly HashSet<string> IgnoredCommands = new()
+    public static readonly FrozenSet<string> IgnoredCommands = new HashSet<string>()
     {
         "displaystyle",
         "limits",
@@ -580,10 +582,10 @@ internal static class LatexData
         "scriptstyle",
         "scriptscriptstyle",
         "textstyle",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Delimiter sizing commands that emit nothing.</summary>
-    public static readonly HashSet<string> SizeCommands = new()
+    public static readonly FrozenSet<string> SizeCommands = new HashSet<string>()
     {
         "big",
         "Big",
@@ -597,10 +599,10 @@ internal static class LatexData
         "Bigr",
         "biggr",
         "Biggr",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Commands that just unwrap their argument.</summary>
-    public static readonly HashSet<string> PlainWrappers = new()
+    public static readonly FrozenSet<string> PlainWrappers = new HashSet<string>()
     {
         "emph",
         "mathcal",
@@ -632,10 +634,10 @@ internal static class LatexData
         "underbrace",
         "bm",
         "boldsymbol",
-    };
+    }.ToFrozenSet();
 
     /// <summary>Combining accent characters.</summary>
-    public static readonly Dictionary<string, string> Accents = new()
+    public static readonly FrozenDictionary<string, string> Accents = new Dictionary<string, string>()
     {
         ["acute"] = "\u0301",
         ["bar"] = "\u0305",
@@ -655,6 +657,6 @@ internal static class LatexData
         ["vec"] = "\u20D7",
         ["widehat"] = "\u0302",
         ["widetilde"] = "\u0303",
-    };
+    }.ToFrozenDictionary();
 
 }

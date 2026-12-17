@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -93,14 +94,14 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
     private static readonly HashSet<char> PathDelimiters = [' ', '\t', '"', '\'', '='];
 
     // Opening wrappers that may precede a path in prose, mapped to their closing counterpart.
-    private static readonly Dictionary<char, char> PathWrappers = new()
+    private static readonly FrozenDictionary<char, char> PathWrappers = new Dictionary<char, char>()
     {
         ['('] = ')',
         ['['] = ']',
         ['{'] = '}',
         ['<'] = '>',
         ['`'] = '`',
-    };
+    }.ToFrozenDictionary();
 
     private readonly IReadOnlyList<AutocompleteCommand> _commands;
     private readonly string _basePath;

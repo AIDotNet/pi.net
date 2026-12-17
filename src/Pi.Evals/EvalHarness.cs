@@ -102,6 +102,10 @@ public static class EvalHarness
     public static readonly IReadOnlyList<string> DocumentationTools =
         ["read", "write", "edit", "grep", "find", "ls"];
 
+    /// <summary>读取 eval 认证文件时的 JSON 选项（属性名大小写不敏感）。</summary>
+    private static readonly JsonSerializerOptions AuthFileJsonOptions =
+        AotJson.Configure(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
     public static EvalModelSelection ResolveModelSelection(
         EvalModelSelection? explicitModel,
         IReadOnlyDictionary<string, string?>? environment = null)
@@ -579,7 +583,7 @@ public static class EvalHarness
 
         var auth = JsonSerializer.Deserialize<Dictionary<string, Credential>>(
             json,
-            AotJson.Configure(new JsonSerializerOptions { PropertyNameCaseInsensitive = true }));
+            AuthFileJsonOptions);
         return auth?.GetValueOrDefault(provider);
     }
 

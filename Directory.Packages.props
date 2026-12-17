@@ -1,0 +1,28 @@
+<Project>
+  <!--
+    Central Package Management: every PackageReference in the repo takes its version from here.
+    NuGet 只自动导入最近的一份 Directory.Packages.props（向上查找），本仓库只有一个，位于根目录。
+    新增包时：在下面的 ItemGroup 里加一条 PackageVersion，csproj 里只写 Include。
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Runtime dependencies -->
+    <PackageVersion Include="DiffPlex" Version="1.9.0" />
+    <PackageVersion Include="Jint" Version="4.17.0" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.13" />
+    <PackageVersion Include="SkiaSharp" Version="4.153.1" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+
+    <!-- net8.0 compatibility shim (see Directory.Build.props) -->
+    <PackageVersion Include="System.Text.Json" Version="9.0.10" />
+
+    <!-- Build-time only -->
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.401" />
+
+    <!-- Test -->
+    <PackageVersion Include="xunit.v3" Version="3.2.2" />
+  </ItemGroup>
+</Project>

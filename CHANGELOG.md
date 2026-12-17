@@ -3,6 +3,26 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [Unreleased]
+
+性能与工程规范优化（语义不变，对照上游 `pi` v1.10.0）：
+
+- `OpenAiCodexResponses.ParseCodexSse` 改逐行状态机（空行分发、只累加 `data:` 行），去掉每行
+  `buffer.ToString().Contains("\n\n")` 的 O(n²) 缓冲复制，与上游 `SseDecoder` 的线性保证一致。
+- `Keys.IsKeyRelease/IsKeyRepeat` 的 `Contains` 补 `StringComparison.Ordinal`（上游 `includes` 即序号匹配）；
+  `LatexData` 16 张表、`Keys` 8 张表、`StreamingJson.SimpleEscapes`、`Autocomplete.PathWrappers`
+  改 `FrozenDictionary/FrozenSet`（只读查找表，net8+ 均可用）。
+- `MarkedRules` 83 个 `RegexOptions.Compiled` 实例属性改 `[GeneratedRegex]`（模式串与选项逐字保留；
+  `MarkedCjk` 3 个模式由 CJK 区间表运行时拼装，保留 `Compiled` 不另抄常量）。
+- 共享 `HttpClient`（OAuthDiscovery / OAuthFlow / GoogleVertex / InteractiveMode.Share / BedrockConverseStream 默认值）；
+  常量 `JsonSerializerOptions` 提为 static（SessionCatalog / Ssh / EvalHarness / PluginPackages / Main /
+  InteractiveMode.Lifecycle）；`Tui` 两处 `TaskCompletionSource` 加 `RunContinuationsAsynchronously`。
+- 构建：新增 `Directory.Packages.props` 启用中央包管理（CPM）；13 个测试工程重复的
+  `IsPackable/OutputType/UseMicrosoftTestingPlatformRunner/NoWarn xUnit1051` 下沉到 `tests/Directory.Build.props`。
+- verified：net10.0 全解决方案 0 警告 0 错误；net8.0 兼容层改动工程 0 警告；Pi.Ai.Tests 1133、
+  Pi.Mcp.Tests 121、Pi.CodingAgent.Tests 5461、Pi.Tui.Tests 重点类（Markdown/Latex/Autocomplete/Keys/TextEngine）
+  与其余 8 个门禁工程全绿；本机无 11.x SDK，net11.0 未编译。
+
 ## [1.10.0] - 2026-12-16
 
 跟随上游 `pi` v1.9.1（`85d8aa110`）与 v1.10.0（`23b38e60d`）的 published 变更逐条迁移，

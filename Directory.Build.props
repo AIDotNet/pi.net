@@ -67,7 +67,7 @@
     derive their TFM from Environment.Version and therefore emit net8.0 too.
   -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
-    <PackageReference Include="System.Text.Json" Version="9.0.10" />
+    <PackageReference Include="System.Text.Json" />
     <Compile Include="$(MSBuildThisFileDirectory)build/Net8Polyfills.cs" Link="Net8Polyfills.cs" />
   </ItemGroup>
 
@@ -184,6 +184,6 @@
     而本仓库 TreatWarningsAsErrors 会把 NU1902 升级成 error，导致 restore 直接失败。
   -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.401" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="all" />
   </ItemGroup>
 </Project>

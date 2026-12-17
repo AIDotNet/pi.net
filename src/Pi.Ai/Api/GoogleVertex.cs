@@ -395,6 +395,8 @@ public static class GoogleVertexAuth
 {
     private static readonly object Gate = new();
     private static readonly Dictionary<string, (string Token, long ExpiresAt)> TokenCache = new(StringComparer.Ordinal);
+    /// <summary>令牌交换共享的客户端（对应上游全局 <c>fetch</c> 的连接复用）。</summary>
+    private static readonly HttpClient SharedHttpClient = new();
 
     /// <summary>取（或缓存）访问令牌。</summary>
     public static async Task<string> GetAccessTokenAsync(string credentialsPath, CancellationToken cancellationToken = default)
@@ -493,9 +495,8 @@ public static class GoogleVertexAuth
     private static async Task<string> ExchangeTokenAsync(
         string tokenUri, Dictionary<string, string> form, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient();
         using var content = new FormUrlEncodedContent(form);
-        using var response = await client.PostAsync(tokenUri, content, cancellationToken).ConfigureAwait(false);
+        using var response = await SharedHttpClient.PostAsync(tokenUri, content, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {

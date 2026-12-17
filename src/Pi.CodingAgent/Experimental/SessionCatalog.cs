@@ -56,6 +56,17 @@ public static class SessionCatalog
     private static readonly Regex SessionIdPattern =
         new(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z", RegexOptions.Compiled);
 
+    /// <summary>会话元数据写出的 JSON 选项（JSON.stringify 的制表符缩进 + 尾部换行）。</summary>
+    private static readonly JsonSerializerOptions MetadataJsonOptions = AotJson.Configure(new JsonSerializerOptions
+    {
+        WriteIndented = true,
+        // .NET 9+ defaults the writer's line break to Environment.NewLine; TS always writes "\n".
+        NewLine = "\n",
+        IndentCharacter = '\t',
+        IndentSize = 1,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
+
     /// <summary>Whether <paramref name="id"/> is a valid Session id.</summary>
     public static bool IsSessionId(string id) => SessionIdPattern.IsMatch(id);
 
@@ -205,16 +216,7 @@ public static class SessionCatalog
             ["createdAt"] = JsonValue.Create(createdAt),
             ["cwd"] = JsonValue.Create(cwd),
         };
-        var options = AotJson.Configure(new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            // .NET 9+ defaults the writer's line break to Environment.NewLine; TS always writes "\n".
-            NewLine = "\n",
-            IndentCharacter = '\t',
-            IndentSize = 1,
-            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        });
-        return $"{json.ToJsonString(options)}\n";
+        return $"{json.ToJsonString(MetadataJsonOptions)}\n";
     }
 
     /// <summary>TS <c>typeof value === "number"</c>, which only JSON numbers satisfy.</summary>

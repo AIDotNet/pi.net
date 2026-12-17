@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 // ============================================================================
 // Incremental, tolerant parsing of JSON text that arrives in pieces, such as streamed tool-call arguments.
 // Port of packages/ai/src/utils/streaming-json.ts
@@ -66,7 +68,7 @@ public sealed partial class StreamingJsonParser
     private static readonly (string Literal, object? Value)[] Literals =
         [("true", true), ("false", false), ("null", null)];
 
-    private static readonly Dictionary<char, string> SimpleEscapes = new()
+    private static readonly FrozenDictionary<char, string> SimpleEscapes = new Dictionary<char, string>()
     {
         ['"'] = "\"",
         ['\\'] = "\\",
@@ -76,7 +78,7 @@ public sealed partial class StreamingJsonParser
         ['n'] = "\n",
         ['r'] = "\r",
         ['t'] = "\t",
-    };
+    }.ToFrozenDictionary();
 
     private static readonly Slot RootSlot = new Slot.Root();
 

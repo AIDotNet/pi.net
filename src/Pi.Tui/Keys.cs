@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 
 namespace Pi.Tui;
@@ -66,25 +67,25 @@ public static partial class Keys
     private const int KittyFunctionalPuaStart = 57344;
     private const int KittyFunctionalPuaEnd = 63743;
 
-    private static readonly HashSet<string> SymbolKeys = new()
+    private static readonly FrozenSet<string> SymbolKeys = new HashSet<string>()
     {
         "`", "-", "=", "[", "]", "\\", ";", "'", ",", ".", "/", "!", "@", "#", "$", "%", "^",
         "&", "*", "(", ")", "_", "+", "|", "~", "{", "}", ":", "<", ">", "?",
-    };
+    }.ToFrozenSet();
 
     // Keys whose characters are only reachable with Shift on a US layout. Kitty reports them as
     // "Shift + the physical key", so the binding name (the produced symbol) has to consume that
     // implicit Shift. TS <c>SHIFTED_SYMBOL_KEYS</c>.
-    private static readonly HashSet<string> ShiftedSymbolKeys = new()
+    private static readonly FrozenSet<string> ShiftedSymbolKeys = new HashSet<string>()
     {
         "~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", "|", "{", "}", ":", "<", ">", "?",
-    };
+    }.ToFrozenSet();
 
     // TS <c>MODIFIER_NAMES</c>: the order in which <c>parseKeyId</c> consumes leading modifier
     // prefixes, which is what makes <c>ctrl++</c> parse as ctrl plus "+".
     private static readonly string[] ModifierNames = ["shift", "alt", "ctrl", "super"];
 
-    private static readonly Dictionary<int, int> KittyFunctionalEquivalents = new()
+    private static readonly FrozenDictionary<int, int> KittyFunctionalEquivalents = new Dictionary<int, int>()
     {
         [57399] = 48, [57400] = 49, [57401] = 50, [57402] = 51, [57403] = 52, [57404] = 53,
         [57405] = 54, [57406] = 55, [57407] = 56, [57408] = 57, [57409] = 46, [57410] = 47,
@@ -92,9 +93,9 @@ public static partial class Keys
         [57417] = CpLeft, [57418] = CpRight, [57419] = CpUp, [57420] = CpDown,
         [57421] = CpPageUp, [57422] = CpPageDown, [57423] = CpHome, [57424] = CpEnd,
         [57425] = CpInsert, [57426] = CpDelete,
-    };
+    }.ToFrozenDictionary();
 
-    private static readonly Dictionary<string, string[]> LegacyKeySequences = new()
+    private static readonly FrozenDictionary<string, string[]> LegacyKeySequences = new Dictionary<string, string[]>()
     {
         ["up"] = new[] { "\x1b[A", "\x1bOA" },
         ["down"] = new[] { "\x1b[B", "\x1bOB" },
@@ -119,9 +120,9 @@ public static partial class Keys
         ["f10"] = new[] { "\x1b[21~" },
         ["f11"] = new[] { "\x1b[23~" },
         ["f12"] = new[] { "\x1b[24~" },
-    };
+    }.ToFrozenDictionary();
 
-    private static readonly Dictionary<string, string[]> LegacyShiftSequences = new()
+    private static readonly FrozenDictionary<string, string[]> LegacyShiftSequences = new Dictionary<string, string[]>()
     {
         ["up"] = new[] { "\x1b[a" },
         ["down"] = new[] { "\x1b[b" },
@@ -134,9 +135,9 @@ public static partial class Keys
         ["pageDown"] = new[] { "\x1b[6$" },
         ["home"] = new[] { "\x1b[7$" },
         ["end"] = new[] { "\x1b[8$" },
-    };
+    }.ToFrozenDictionary();
 
-    private static readonly Dictionary<string, string[]> LegacyCtrlSequences = new()
+    private static readonly FrozenDictionary<string, string[]> LegacyCtrlSequences = new Dictionary<string, string[]>()
     {
         ["up"] = new[] { "\x1bOa" },
         ["down"] = new[] { "\x1bOb" },
@@ -149,9 +150,9 @@ public static partial class Keys
         ["pageDown"] = new[] { "\x1b[6^" },
         ["home"] = new[] { "\x1b[7^" },
         ["end"] = new[] { "\x1b[8^" },
-    };
+    }.ToFrozenDictionary();
 
-    private static readonly Dictionary<string, string> LegacySequenceKeyIds = new()
+    private static readonly FrozenDictionary<string, string> LegacySequenceKeyIds = new Dictionary<string, string>()
     {
         ["\x1bOA"] = "up", ["\x1bOB"] = "down", ["\x1bOC"] = "right", ["\x1bOD"] = "left",
         ["\x1bOH"] = "home", ["\x1bOF"] = "end", ["\x1b[E"] = "clear", ["\x1bOE"] = "clear",
@@ -170,16 +171,16 @@ public static partial class Keys
         ["\x1b[18~"] = "f7", ["\x1b[19~"] = "f8", ["\x1b[20~"] = "f9", ["\x1b[21~"] = "f10",
         ["\x1b[23~"] = "f11", ["\x1b[24~"] = "f12", ["\x1bb"] = "alt+left", ["\x1bf"] = "alt+right",
         ["\x1bp"] = "alt+up", ["\x1bn"] = "alt+down",
-    };
+    }.ToFrozenDictionary();
 
     private static readonly string[] FunctionKeys = { "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12" };
 
     /// <summary>功能键名到内部码点（带修饰键的 Kitty 序列按它匹配）。</summary>
-    private static readonly Dictionary<string, int> FunctionKeyCodepoints = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, int> FunctionKeyCodepoints = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["f1"] = CpF1, ["f2"] = CpF2, ["f3"] = CpF3, ["f4"] = CpF4, ["f5"] = CpF5, ["f6"] = CpF6,
         ["f7"] = CpF7, ["f8"] = CpF8, ["f9"] = CpF9, ["f10"] = CpF10, ["f11"] = CpF11, ["f12"] = CpF12,
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     [GeneratedRegex(@"^\x1b\[([0-9]+)(?::([0-9]*))?(?::([0-9]+))?(?:;([0-9]+))?(?::([0-9]+))?u$")]
     private static partial Regex CsiURegex();
@@ -239,26 +240,33 @@ public static partial class Keys
     /// <summary>Check if input carries a Kitty key-release event (flag 2).</summary>
     public static bool IsKeyRelease(string data)
     {
-        if (data.Contains("\x1b[200~"))
+        // 上游 `includes()` 是序号（ordinal）匹配；.NET 不带 StringComparison 的 Contains 是文化敏感比较。
+        if (data.Contains("\x1b[200~", StringComparison.Ordinal))
         {
             return false;
         }
-        return data.Contains(":3u") || data.Contains(":3~") || data.Contains(":3A") || data.Contains(":3B")
-            || data.Contains(":3C") || data.Contains(":3D") || data.Contains(":3H") || data.Contains(":3F")
+        return data.Contains(":3u", StringComparison.Ordinal) || data.Contains(":3~", StringComparison.Ordinal)
+            || data.Contains(":3A", StringComparison.Ordinal) || data.Contains(":3B", StringComparison.Ordinal)
+            || data.Contains(":3C", StringComparison.Ordinal) || data.Contains(":3D", StringComparison.Ordinal)
+            || data.Contains(":3H", StringComparison.Ordinal) || data.Contains(":3F", StringComparison.Ordinal)
             // F1/F2/F4 走 CSI P/Q/S，释放事件也带 `:3`（否则它们会二次触发快捷键）。
-            || data.Contains(":3P") || data.Contains(":3Q") || data.Contains(":3S");
+            || data.Contains(":3P", StringComparison.Ordinal) || data.Contains(":3Q", StringComparison.Ordinal)
+            || data.Contains(":3S", StringComparison.Ordinal);
     }
 
     /// <summary>Check if input carries a Kitty key-repeat event (flag 2).</summary>
     public static bool IsKeyRepeat(string data)
     {
-        if (data.Contains("\x1b[200~"))
+        if (data.Contains("\x1b[200~", StringComparison.Ordinal))
         {
             return false;
         }
-        return data.Contains(":2u") || data.Contains(":2~") || data.Contains(":2A") || data.Contains(":2B")
-            || data.Contains(":2C") || data.Contains(":2D") || data.Contains(":2H") || data.Contains(":2F")
-            || data.Contains(":2P") || data.Contains(":2Q") || data.Contains(":2S");
+        return data.Contains(":2u", StringComparison.Ordinal) || data.Contains(":2~", StringComparison.Ordinal)
+            || data.Contains(":2A", StringComparison.Ordinal) || data.Contains(":2B", StringComparison.Ordinal)
+            || data.Contains(":2C", StringComparison.Ordinal) || data.Contains(":2D", StringComparison.Ordinal)
+            || data.Contains(":2H", StringComparison.Ordinal) || data.Contains(":2F", StringComparison.Ordinal)
+            || data.Contains(":2P", StringComparison.Ordinal) || data.Contains(":2Q", StringComparison.Ordinal)
+            || data.Contains(":2S", StringComparison.Ordinal);
     }
 
     private static KeyEventType ParseEventType(string? eventTypeStr)

@@ -23,6 +23,9 @@ namespace Pi.CodingAgent.Modes.Interactive;
 
 public partial class InteractiveMode
 {
+    /// <summary>分享上传共享的客户端（对应上游全局 <c>fetch</c> 的连接复用）。</summary>
+    private static readonly HttpClient SharedHttpClient = new();
+
     /// <summary>TS <c>/share</c> dispatch (L3217-3221): <c>await handleShareCommand()</c>.</summary>
     internal async Task HandleShareCommandAsync()
     {
@@ -198,12 +201,11 @@ public partial class InteractiveMode
             // searchParams percent-encodes the value, so the title's space becomes %20.
             var url = $"{RadiusConfig.NormalizeGatewayUrl(RadiusConfig.DefaultRadiusGateway)}/v1/artifacts"
                 + $"?visibility=organization&title={Uri.EscapeDataString("Pi session")}";
-            using var client = new HttpClient();
             using var content = new ByteArrayContent(body);
             content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/x-ndjson");
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            var response = await client.SendAsync(request, loader.Signal).ConfigureAwait(true);
+            var response = await SharedHttpClient.SendAsync(request, loader.Signal).ConfigureAwait(true);
             if (loader.Signal.IsCancellationRequested)
             {
                 return true;

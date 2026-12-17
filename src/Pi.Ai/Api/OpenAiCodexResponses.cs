@@ -506,14 +506,18 @@ public static partial class OpenAiCodexResponses
     // SSE Parsing
     // ============================================================================
 
-    /// <summary>解析 codex SSE 帧（data: 行合并、[DONE] 跳过、坏 JSON → 协议错误）。对应 TS <c>parseSSE</c>。</summary>
+    /// <summary>
+    /// 解析 codex SSE 帧（data: 行合并、[DONE] 跳过、坏 JSON → 协议错误）。对应 TS <c>parseSSE</c>。
+    /// <para>逐行状态机：空行分发当前帧，只累加 <c>data:</c> 行的值。与上游 <c>SseDecoder</c> 的线性保证一致——
+    /// 大事件分多行到达时总代价与该事件大小成线性。</para>
+    /// </summary>
     private static async IAsyncEnumerable<JsonObject> ParseCodexSse(
         System.IO.Stream body,
         CancellationToken signal,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         using var reader = new StreamReader(body, Encoding.UTF8);
-        var buffer = new StringBuilder();
+        var dataLines = new List<string>();
         while (true)
         {
             signal.ThrowIfCancellationRequested();
@@ -521,44 +525,28 @@ public static partial class OpenAiCodexResponses
             if (line is null)
             {
                 // EOF 视为终止残余帧。
-                if (buffer.Length > 0 && buffer.ToString().Trim().Length > 0) buffer.Append("\n\n");
-                line = null;
+                break;
             }
-            if (line is not null)
+            if (line.Length == 0)
             {
-                buffer.Append(line).Append('\n');
-                if (buffer.ToString().Contains("\n\n"))
-                {
-                    // 逐帧处理
-                    var text = buffer.ToString();
-                    int index;
-                    while ((index = text.IndexOf("\n\n", StringComparison.Ordinal)) != -1)
-                    {
-                        var chunk = text[..index];
-                        text = text[(index + 2)..];
-                        var parsed = TryParseSseChunk(chunk);
-                        if (parsed is not null) yield return parsed;
-                    }
-                    buffer.Clear();
-                    buffer.Append(text);
-                }
+                // 空行结束一帧（对应上游 SseDecoder 的 flush）。
+                var parsed = ParseSseData(dataLines);
+                dataLines.Clear();
+                if (parsed is not null) yield return parsed;
                 continue;
             }
-            break;
+            if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                dataLines.Add(line[5..].Trim());
+            }
         }
         // 收尾残余帧
-        var tail = buffer.ToString();
-        var tailParsed = TryParseSseChunk(tail);
-        if (tailParsed is not null) yield return tailParsed;
+        var tail = ParseSseData(dataLines);
+        if (tail is not null) yield return tail;
     }
 
-    private static JsonObject? TryParseSseChunk(string chunk)
+    private static JsonObject? ParseSseData(List<string> dataLines)
     {
-        var dataLines = chunk
-            .Split('\n')
-            .Where(line => line.StartsWith("data:", StringComparison.Ordinal))
-            .Select(line => line[5..].Trim())
-            .ToList();
         if (dataLines.Count == 0) return null;
         var data = string.Join("\n", dataLines).Trim();
         if (data.Length == 0 || data == "[DONE]") return null;

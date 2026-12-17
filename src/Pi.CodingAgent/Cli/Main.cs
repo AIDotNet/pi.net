@@ -105,6 +105,12 @@ public static class Main
 {
     private const string ExtensionLoadFailureHintTemplate = "Hint: Start without extensions using \"{0} -ne\".";
 
+    /// <summary>auth --json 写出的 JSON 选项（与 <c>JSON.stringify</c> 的可见形态一致）。</summary>
+    private static readonly JsonSerializerOptions AuthJsonOptions = AotJson.Configure(new JsonSerializerOptions
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
+
     /// <summary>
     /// Port of <c>main</c>. Returns the process exit code; the TS version sets
     /// <c>process.exitCode</c> / calls <c>process.exit</c> instead.
@@ -938,10 +944,7 @@ public static class Main
                     node["credentials"] = credentialValue;
                 }
 
-                serialized = node.ToJsonString(AotJson.Configure(new JsonSerializerOptions
-                {
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                }));
+                serialized = node.ToJsonString(AuthJsonOptions);
             }
             else
             {

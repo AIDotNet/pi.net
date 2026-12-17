@@ -15,6 +15,9 @@ namespace Pi.Mcp.OAuth;
 /// </summary>
 public static class OAuthFlow
 {
+    /// <summary>默认请求共享的客户端（对应上游全局 <c>fetch</c> 的连接复用）。</summary>
+    private static readonly HttpClient SharedHttpClient = new();
+
     /// <summary>补充客户端认证（Basic 头或表单字段）的钩子。对应 TS <c>AddClientAuthentication</c>。</summary>
     public delegate Task AddClientAuthentication(
         Headers headers, Dictionary<string, string> parameters, Uri url,
@@ -210,11 +213,7 @@ public static class OAuthFlow
             ? new Dictionary<string, string>(parameters) { ["resource"] = options.Resource } : parameters;
         request.Content = new FormUrlEncodedContent(form);
 
-        var fetch = options.Fetch ?? new McpFetch(async (r, ct) =>
-        {
-            using var client = new HttpClient();
-            return await client.SendAsync(r, ct).ConfigureAwait(false);
-        });
+        var fetch = options.Fetch ?? new McpFetch((r, ct) => SharedHttpClient.SendAsync(r, ct));
         using var response = await fetch(request, cancellationToken).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
@@ -257,11 +256,7 @@ public static class OAuthFlow
         if (clientMetadata.Scope is not null) body["scope"] = clientMetadata.Scope;
         if (scope is not null) body["scope"] = scope;
 
-        var effectiveFetch = fetch ?? new McpFetch(async (r, ct) =>
-        {
-            using var client = new HttpClient();
-            return await client.SendAsync(r, ct).ConfigureAwait(false);
-        });
+        var effectiveFetch = fetch ?? new McpFetch((r, ct) => SharedHttpClient.SendAsync(r, ct));
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
@@ -436,11 +431,7 @@ public static class OAuthFlow
 
         if (metadataUrl is not null)
         {
-            var effectiveFetch = options.Fetch ?? new McpFetch(async (r, ct) =>
-            {
-                using var client = new HttpClient();
-                return await client.SendAsync(r, ct).ConfigureAwait(false);
-            });
+            var effectiveFetch = options.Fetch ?? new McpFetch((r, ct) => SharedHttpClient.SendAsync(r, ct));
             using var request = new HttpRequestMessage(HttpMethod.Get, metadataUrl);
             request.Headers.Accept.ParseAdd("application/json");
             using var response = await effectiveFetch(request, cancellationToken).ConfigureAwait(false);

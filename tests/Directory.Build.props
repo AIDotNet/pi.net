@@ -7,11 +7,16 @@
 
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- 测试工程都是 xunit.v3 的独立可执行宿主。 -->
+    <OutputType>Exe</OutputType>
     <!--
       The test projects use xunit.v3 with the Microsoft Testing Platform runner
       (UseMicrosoftTestingPlatformRunner). Without this switch `dotnet test` falls back to
       the VSTest path, finds no adapter, and exits 0 without running anything.
     -->
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <!-- xUnit1051 建议每个调用显式传 TestContext.Current.CancellationToken；现有用例沿用默认 token，统一抑制。 -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
 </Project>

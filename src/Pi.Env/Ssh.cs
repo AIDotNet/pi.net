@@ -111,6 +111,12 @@ public static class Ssh
     /// <summary>检测、校验或上传经 <c>ssh</c> 的时限。</summary>
     private const int SshTimeoutMs = 60_000;
 
+    /// <summary>错误消息里字符串字面量的 JSON 选项（与 <c>JSON.stringify</c> 的可见形态一致）。</summary>
+    private static readonly JsonSerializerOptions QuoteJsonOptions = AotJson.Configure(new JsonSerializerOptions
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
+
     private const int UploadTimeoutMs = 300_000;
 
     /// <summary>POSIX 探测，由远端登录 shell 运行；Windows 主机改由 PowerShell 回答。</summary>
@@ -835,10 +841,7 @@ public static class Ssh
     }
 
     /// <summary>错误消息里的字符串字面量；与 <c>JSON.stringify</c> 的可见形态一致（差异 E-C4）。</summary>
-    private static string Quote(string value) => JsonSerializer.Serialize(value, AotJson.Configure(new JsonSerializerOptions
-    {
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    }));
+    private static string Quote(string value) => JsonSerializer.Serialize(value, QuoteJsonOptions);
 
     /// <summary>SSH 连接学到的远端系统，以及它上次校验过的守护进程。</summary>
     private sealed class SshState

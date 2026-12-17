@@ -1476,7 +1476,8 @@ public abstract partial class TuiBase : Container, ITui
 
     public Task<TerminalColorsSnapshot> QueryTerminalColorsAsync(TerminalColorQueryOptions options)
     {
-        var tcs = new TaskCompletionSource<TerminalColorsSnapshot>();
+        var tcs = new TaskCompletionSource<TerminalColorsSnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         var query = new PendingTerminalColorQuery(tcs, options.OnLateReply)
         {
             // Until the timeout, replies resolve the task; afterwards they go to `OnLateReply`.
@@ -1612,7 +1613,8 @@ public abstract partial class TuiBase : Container, ITui
 
     public Task<TerminalColorScheme?> QueryTerminalColorSchemeAsync(int timeoutMs)
     {
-        var tcs = new TaskCompletionSource<TerminalColorScheme?>();
+        var tcs = new TaskCompletionSource<TerminalColorScheme?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         Action<TerminalColorScheme>? handler = null;
         Timer? timer = null;
         var settled = false;

@@ -23,10 +23,10 @@
     <ProjectReference Include="..\Pi.Tui\Pi.Tui.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="DiffPlex" Version="1.9.0" />
-    <PackageReference Include="Jint" Version="4.17.0" />
-    <PackageReference Include="SkiaSharp" Version="4.153.1" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="DiffPlex" />
+    <PackageReference Include="Jint" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
   <ItemGroup>
     <!-- 运行时资源（主题 / 导出模板 / 交互素材）：既复制到构建输出，也随 NuGet 包发布为

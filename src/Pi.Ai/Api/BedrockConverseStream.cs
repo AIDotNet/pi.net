@@ -81,6 +81,8 @@ public static class BedrockConverseStream
     private const string RedactedThinkingPlaceholder = "[Reasoning redacted]";
     private const string BedrockDataRetentionDocsUrl =
         "https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html";
+    /// <summary>未传入 <see cref="HttpClient"/> 时共享的客户端（对应上游全局 <c>fetch</c> 的连接复用）。</summary>
+    private static readonly HttpClient SharedHttpClient = new();
 
     /// <summary>流式生成。对应 TS <c>stream</c>。</summary>
     public static IAssistantMessageEventStream Stream(
@@ -93,7 +95,7 @@ public static class BedrockConverseStream
         var stream = new AssistantMessageEventStream();
         // Bedrock 无会话中段 system 消息——折叠进前导提示。
         var normalizedContext = Transcript.CollapseSystemMessages(context);
-        var client = httpClient ?? new HttpClient();
+        var client = httpClient ?? SharedHttpClient;
         var signal = options?.Signal ?? default;
 
         _ = Task.Run(async () =>

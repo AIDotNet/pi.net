@@ -10,6 +10,9 @@ namespace Pi.Mcp.OAuth;
 /// </summary>
 public static class OAuthDiscovery
 {
+    /// <summary>默认发现请求共享的客户端（对应上游全局 <c>fetch</c> 的连接复用）。</summary>
+    private static readonly HttpClient SharedHttpClient = new();
+
     /// <summary>4xx 与 502 表示「不在这里」，发现流程尝试下一个候选 URL。</summary>
     private static bool IsDiscoveryMiss(int status) => status is >= 400 and < 500 || status == 502;
 
@@ -168,7 +171,6 @@ public static class OAuthDiscovery
 
     private static async Task<HttpResponseMessage> DefaultFetch(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var client = new HttpClient();
-        using (request) return await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using (request) return await SharedHttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
 }

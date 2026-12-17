@@ -1319,9 +1319,9 @@ public partial class InteractiveMode
             $"[{index}] (w={UnicodeWidth.VisibleWidth(line)}) {JsonSerializer.Serialize(line)}"));
         debugParts.Add("");
         debugParts.Add("=== Agent messages (JSONL) ===");
-        debugParts.AddRange(Session.Messages.Select(message => JsonSerializer.Serialize(
-            message,
-            AotJson.Configure(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))));
+        var messageJsonOptions = AotJson.Configure(
+            new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        debugParts.AddRange(Session.Messages.Select(message => JsonSerializer.Serialize(message, messageJsonOptions)));
         debugParts.Add("");
         var debugData = string.Join("\n", debugParts);
 

@@ -63,6 +63,8 @@ public static class MarkedCjk
     /// <summary>
     /// <c>punctuationCjk</c>: whitespace, punctuation, symbols and CJK, but never a delimiter run.
     /// Applied to a single <c>prevChar</c>.
+    /// <para>模式由 <see cref="Ranges"/> 在运行时拼装，不能写成 <c>[GeneratedRegex]</c> 的编译期常量；
+    /// 区间表是唯一事实源，不另抄一份常量，故这 3 个正则保留 <c>RegexOptions.Compiled</c>（一次性构造）。</para>
     /// </summary>
     private static readonly Regex PunctuationCjk = new(@"^((?![*_])[\s\p{P}\p{S}" + CjkClass + "])", RegexOptions.Compiled);
 

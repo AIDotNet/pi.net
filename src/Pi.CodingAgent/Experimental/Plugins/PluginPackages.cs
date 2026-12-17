@@ -27,6 +27,16 @@ public static class PluginPackages
 {
     private const int PluginPackageProfileVersion = 1;
 
+    /// <summary>插件包 profile 写出的 JSON 选项（两空格缩进、LF、不转义非 ASCII）。</summary>
+    private static readonly JsonSerializerOptions ProfileJsonOptions = AotJson.Configure(new JsonSerializerOptions
+    {
+        WriteIndented = true,
+        IndentCharacter = ' ',
+        IndentSize = 2,
+        NewLine = "\n",
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
+
     /// <summary>TS <c>DEFAULT_PLUGIN_FACETS</c>.</summary>
     public static readonly IReadOnlyDictionary<string, string> DefaultPluginFacets =
         new Dictionary<string, string> { ["session"] = "src/session.ts", ["tui"] = "src/tui.ts" };
@@ -303,15 +313,7 @@ public static class PluginPackages
         // TS writes JSON.stringify(…, null, 2) + "\n" with mode 0600: two-space indent, LF line
         // endings (JSON.stringify never writes CRLF), and an owner-only file. `writeFile` applies the
         // mode only when it creates the file, so an existing profile keeps its permissions.
-        var options = AotJson.Configure(new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            IndentCharacter = ' ',
-            IndentSize = 2,
-            NewLine = "\n",
-            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        });
-        var json = profile.ToJsonString(options);
+        var json = profile.ToJsonString(ProfileJsonOptions);
         var exists = File.Exists(path);
         await File.WriteAllTextAsync(path, $"{json}\n").ConfigureAwait(false);
         if (!exists && !OperatingSystem.IsWindows())

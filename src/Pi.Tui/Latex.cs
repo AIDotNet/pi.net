@@ -107,7 +107,7 @@ public static class Latex
         return result;
     }
 
-    private static string? ReplaceCharacters(string value, Dictionary<string, string> replacements)
+    private static string? ReplaceCharacters(string value, IReadOnlyDictionary<string, string> replacements)
     {
         var result = new StringBuilder();
         foreach (var rune in value.EnumerateRunes())
