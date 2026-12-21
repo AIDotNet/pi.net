@@ -196,17 +196,28 @@ public sealed class OAuthCallbackServer : IAsyncDisposable
     public static bool TryResolveCallbackUrl(string? rawUrl, string redirectUrl, out Uri url)
     {
         if (string.IsNullOrEmpty(rawUrl)) { url = null!; return false; }
-        if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var absolute))
+        // Unix 上 .NET 会把 "/callback?code=..." 当作 file:// 绝对 URI 解析，并把 '?' 转义为 %3F。
+        // 因此相对 origin-form request target 必须优先按 redirectUrl 解析，且拒绝协议相对 "//"。
+        if (rawUrl[0] == '/')
+        {
+            if (rawUrl.StartsWith("//", StringComparison.Ordinal))
+            {
+                url = null!;
+                return false;
+            }
+            if (Uri.TryCreate(redirectUrl, UriKind.Absolute, out var redirect)
+                && Uri.TryCreate(redirect, rawUrl, out var relative))
+            {
+                url = relative;
+                return true;
+            }
+            url = null!;
+            return false;
+        }
+        if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var absolute)
+            && absolute.Scheme is "http" or "https")
         {
             url = absolute;
-            return true;
-        }
-        // 相对 request target 必须以 / 开头；否则任意乱码都会被 Uri 当作相对路径接受。
-        if (rawUrl[0] == '/'
-            && Uri.TryCreate(redirectUrl, UriKind.Absolute, out var redirect)
-            && Uri.TryCreate(redirect, rawUrl, out var relative))
-        {
-            url = relative;
             return true;
         }
         url = null!;

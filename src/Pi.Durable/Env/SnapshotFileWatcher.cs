@@ -199,6 +199,7 @@ public sealed class SnapshotFileWatcher : IFileWatcher
     private async Task FlushAsync()
     {
         Task? existing;
+        TaskCompletionSource? started = null;
         lock (_gate)
         {
             if (_running is not null)
@@ -209,7 +210,8 @@ public sealed class SnapshotFileWatcher : IFileWatcher
             else
             {
                 existing = null;
-                _running = RunFlushAsync();
+                started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _running = started.Task;
             }
         }
         if (existing is not null)
@@ -217,12 +219,10 @@ public sealed class SnapshotFileWatcher : IFileWatcher
             await existing.ConfigureAwait(false);
             return;
         }
-        Task? running;
-        lock (_gate) running = _running;
-        if (running is not null) await running.ConfigureAwait(false);
+        await RunFlushAsync(started!).ConfigureAwait(false);
     }
 
-    private async Task RunFlushAsync()
+    private async Task RunFlushAsync(TaskCompletionSource completed)
     {
         try
         {
@@ -245,9 +245,14 @@ public sealed class SnapshotFileWatcher : IFileWatcher
                     var sorted = changed.OrderBy(p => p, StringComparer.Ordinal).ToArray();
                     Deliver(WatchChange.PathsChanged(sorted));
                 }
-                bool dirty;
-                lock (_gate) dirty = _dirty && !_closed;
-                if (!dirty) break;
+                lock (_gate)
+                {
+                    if (!_dirty || _closed)
+                    {
+                        if (ReferenceEquals(_running, completed.Task)) _running = null;
+                        break;
+                    }
+                }
             }
         }
         catch (Exception error)
@@ -259,7 +264,11 @@ public sealed class SnapshotFileWatcher : IFileWatcher
         }
         finally
         {
-            lock (_gate) _running = null;
+            lock (_gate)
+            {
+                if (ReferenceEquals(_running, completed.Task)) _running = null;
+            }
+            completed.TrySetResult();
         }
     }
 

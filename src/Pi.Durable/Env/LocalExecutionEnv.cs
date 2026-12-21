@@ -833,7 +833,11 @@ public sealed class LocalExecutionEnv : IExecutionEnv
         {
             // POSIX 的 rename(2) 会覆盖已存在的目标（上游用 fs.rename，同样如此）；Windows 的
             // File.Move 默认不覆盖，编辑器「写临时文件再改名覆盖」的常见手法会因此失败。
-            File.Move(source, destination, overwrite: true);
+            // 目录在 Unix/macOS 上不能用 File.Move，需走 Directory.Move。
+            if (FileStat.Lstat(source)?.Kind == FileStat.EntryKind.Directory)
+                Directory.Move(source, destination);
+            else
+                File.Move(source, destination, overwrite: true);
             return Result<Unit, FileError>.Ok(Unit.Value);
         }
         catch (Exception error)

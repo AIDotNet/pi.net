@@ -45,7 +45,22 @@ public class StdioTransportTests
                      .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             var candidate = Path.Combine(directory, name);
-            if (File.Exists(candidate)) return candidate;
+            if (!File.Exists(candidate)) continue;
+            if (!OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    var mode = File.GetUnixFileMode(candidate);
+                    if ((mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
+                        continue;
+                }
+                catch (Exception)
+                {
+                    // 断链或无权限访问时继续查找后续 PATH 项。
+                    continue;
+                }
+            }
+            return candidate;
         }
         Assert.Skip("Node.js is not on PATH; stdio transport process tests need a child runtime.");
         return "";
