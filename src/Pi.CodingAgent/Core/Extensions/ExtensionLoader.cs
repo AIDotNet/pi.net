@@ -447,7 +447,7 @@ public static class ExtensionLoader
             foreach (var path in paths)
             {
                 var resolved = NodePath.Resolve(path);
-                if (seen.Add(resolved))
+                if (seen.Add(SourceInfos.GetResourcePathKey(resolved)))
                 {
                     allPaths.Add(path);
                 }

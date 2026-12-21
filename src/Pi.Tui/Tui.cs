@@ -370,7 +370,7 @@ public abstract partial class TuiBase : Container, ITui
 
     public bool GetShowHardwareCursor() => _showHardwareCursor;
 
-    public void SetShowHardwareCursor(bool enabled)
+    public virtual void SetShowHardwareCursor(bool enabled)
     {
         if (_showHardwareCursor == enabled)
         {
@@ -1363,14 +1363,17 @@ public abstract partial class TuiBase : Container, ITui
         _ => marginLeft + (availWidth - width) / 2,
     };
 
+    protected string PrepareTextLine(string line) =>
+        // 上游 1.5.1 #9441：内部光标标记是渲染元数据，绝不能进入终端输出。
+        // 多个标记 / 水平裁剪时可能残留，故在 normalize 前全部剥离。
+        Ansi.NormalizeTerminalOutput(
+            line.Replace(Tui.CursorMarker, "", StringComparison.Ordinal));
+
     protected string[] ApplyLineResets(string[] lines)
     {
         for (var i = 0; i < lines.Length; i++)
         {
-            // 上游 1.5.1 #9441：内部光标标记是渲染元数据，绝不能进入终端输出。
-            // 多个标记 / 水平裁剪时可能残留，故在 normalize 前全部剥离。
-            lines[i] = Ansi.NormalizeTerminalOutput(
-                lines[i].Replace(Tui.CursorMarker, "", StringComparison.Ordinal)) + Tui.SegmentReset;
+            lines[i] = PrepareTextLine(lines[i]) + Tui.SegmentReset;
         }
         return lines;
     }
@@ -1388,24 +1391,27 @@ public abstract partial class TuiBase : Container, ITui
     /// directly after <see cref="Tui.CursorMarker"/> is dropped because the terminal cursor is drawn
     /// there. Fake cursors of components without focus have no marker and stay visible.
     /// </summary>
+    protected string ResolveFakeCursor(string line)
+    {
+        if (!line.Contains(Tui.FakeCursorStart, StringComparison.Ordinal))
+        {
+            return line;
+        }
+        if (_showHardwareCursor)
+        {
+            line = FocusedFakeCursorRegex().Replace(line, "$1$2");
+        }
+        return line
+            .Replace(Tui.FakeCursorStart, "\x1b[7m", StringComparison.Ordinal)
+            .Replace(Tui.FakeCursorEnd, "\x1b[27m", StringComparison.Ordinal);
+    }
+
     protected string[] ResolveFakeCursors(string[] lines)
     {
         var resolved = new string[lines.Length];
         for (var i = 0; i < lines.Length; i++)
         {
-            var line = lines[i];
-            if (!line.Contains(Tui.FakeCursorStart, StringComparison.Ordinal))
-            {
-                resolved[i] = line;
-                continue;
-            }
-            if (_showHardwareCursor)
-            {
-                line = FocusedFakeCursorRegex().Replace(line, "$1$2");
-            }
-            resolved[i] = line
-                .Replace(Tui.FakeCursorStart, "\x1b[7m", StringComparison.Ordinal)
-                .Replace(Tui.FakeCursorEnd, "\x1b[27m", StringComparison.Ordinal);
+            resolved[i] = ResolveFakeCursor(lines[i]);
         }
         return resolved;
     }

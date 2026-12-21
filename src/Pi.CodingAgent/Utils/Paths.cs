@@ -60,7 +60,9 @@ public static partial class Paths
     /// on-disk casing on Windows, which .NET cannot query without opening a handle, so callers that
     /// compare canonical paths with <c>==</c> can see a case-only mismatch on Windows.
     /// </remarks>
-    public static string CanonicalizePath(string path)
+    public static string CanonicalizePath(string path) => CanonicalizePath(path, remainingHops: 40);
+
+    private static string CanonicalizePath(string path, int remainingHops)
     {
         try
         {
@@ -80,7 +82,10 @@ public static partial class Paths
                 var target = File.ResolveLinkTarget(current, returnFinalTarget: true);
                 if (target is not null)
                 {
-                    current = target.FullName;
+                    var resolvedTarget = target.FullName;
+                    current = remainingHops > 0 && !string.Equals(resolvedTarget, current, StringComparison.Ordinal)
+                        ? CanonicalizePath(resolvedTarget, remainingHops - 1)
+                        : resolvedTarget;
                 }
             }
 

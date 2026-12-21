@@ -34,6 +34,54 @@ public static class UnicodeWidth
     /// </remarks>
     private static readonly object WidthCacheLock = new();
 
+    // Lock-free cache of single BMP UTF-16 code unit widths (stored as width + 1; 0 = uncached).
+    private static readonly sbyte[] SingleUnitWidths = new sbyte[65536];
+
+    /// <summary>
+    /// Whether a UTF-16 unit always forms a grapheme cluster on its own (port of TS
+    /// <c>isStandaloneGraphemeUnit</c>): printable ASCII, Latin, Greek, Cyrillic, punctuation,
+    /// arrows, box drawing, symbols, kana, CJK ideographs and fullwidth forms.
+    /// </summary>
+    internal static bool IsStandaloneGraphemeUnit(char ch)
+    {
+        var code = (int)ch;
+        if (code is >= 0x20 and <= 0x7e) return true;
+        if (code is >= 0xa0 and <= 0x2ff) return code != 0xad;
+        // Greek and Cyrillic, without the Cyrillic combining marks U+0483..U+0489.
+        if (code is >= 0x370 and <= 0x52f) return code is < 0x483 or > 0x489;
+        if (code is >= 0x2010 and <= 0x2bff)
+        {
+            // Line and bidi controls, invisible operators and combining marks for symbols.
+            return code is not (>= 0x2028 and <= 0x202e)
+                && code is not (>= 0x2060 and <= 0x206f)
+                && code is not (>= 0x20d0 and <= 0x20ff);
+        }
+        return code is (>= 0x3040 and <= 0x3096)
+            or (>= 0x30a0 and <= 0x30ff)
+            or (>= 0x4e00 and <= 0x9fff)
+            or (>= 0xff01 and <= 0xff60);
+    }
+
+    internal static bool IsStandaloneGraphemeRun(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (!IsStandaloneGraphemeUnit(ch)) return false;
+        }
+        return true;
+    }
+
+    private static int SingleUnitWidth(char ch)
+    {
+        if (ch is >= ' ' and <= '~') return 1;
+        if (ch == '\t') return 3;
+        var cached = Volatile.Read(ref SingleUnitWidths[ch]);
+        if (cached != 0) return cached - 1;
+        var width = GraphemeWidthSlow(ch.ToString());
+        Volatile.Write(ref SingleUnitWidths[ch], (sbyte)(width + 1));
+        return width;
+    }
+
     /// <summary>Enumerate UAX #29 extended grapheme clusters.</summary>
     public static IEnumerable<string> Graphemes(string text)
     {
@@ -41,10 +89,44 @@ public static class UnicodeWidth
         {
             yield break;
         }
-        var enumerator = StringInfo.GetTextElementEnumerator(text);
-        while (enumerator.MoveNext())
+        if (IsStandaloneGraphemeRun(text))
         {
-            yield return (string)enumerator.Current;
+            for (var i = 0; i < text.Length; i++)
+            {
+                yield return text[i].ToString();
+            }
+            yield break;
+        }
+        static bool IsStandaloneAt(string s, int index)
+            => index < 0 || index >= s.Length || IsStandaloneGraphemeUnit(s[index]);
+        var complexStart = -1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (IsStandaloneAt(text, i) && IsStandaloneAt(text, i - 1) && IsStandaloneAt(text, i + 1))
+            {
+                if (complexStart >= 0)
+                {
+                    var enumerator = StringInfo.GetTextElementEnumerator(text.Substring(complexStart, i - complexStart));
+                    while (enumerator.MoveNext())
+                    {
+                        yield return (string)enumerator.Current;
+                    }
+                    complexStart = -1;
+                }
+                yield return text[i].ToString();
+            }
+            else if (complexStart < 0)
+            {
+                complexStart = i;
+            }
+        }
+        if (complexStart >= 0)
+        {
+            var enumerator = StringInfo.GetTextElementEnumerator(text.Substring(complexStart));
+            while (enumerator.MoveNext())
+            {
+                yield return (string)enumerator.Current;
+            }
         }
     }
 
@@ -58,10 +140,44 @@ public static class UnicodeWidth
         {
             yield break;
         }
-        var enumerator = StringInfo.GetTextElementEnumerator(text);
-        while (enumerator.MoveNext())
+        if (IsStandaloneGraphemeRun(text))
         {
-            yield return (enumerator.ElementIndex, (string)enumerator.Current);
+            for (var i = 0; i < text.Length; i++)
+            {
+                yield return (i, text[i].ToString());
+            }
+            yield break;
+        }
+        static bool IsStandaloneAt(string s, int index)
+            => index < 0 || index >= s.Length || IsStandaloneGraphemeUnit(s[index]);
+        var complexStart = -1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (IsStandaloneAt(text, i) && IsStandaloneAt(text, i - 1) && IsStandaloneAt(text, i + 1))
+            {
+                if (complexStart >= 0)
+                {
+                    var enumerator = StringInfo.GetTextElementEnumerator(text.Substring(complexStart, i - complexStart));
+                    while (enumerator.MoveNext())
+                    {
+                        yield return (complexStart + enumerator.ElementIndex, (string)enumerator.Current);
+                    }
+                    complexStart = -1;
+                }
+                yield return (i, text[i].ToString());
+            }
+            else if (complexStart < 0)
+            {
+                complexStart = i;
+            }
+        }
+        if (complexStart >= 0)
+        {
+            var enumerator = StringInfo.GetTextElementEnumerator(text.Substring(complexStart));
+            while (enumerator.MoveNext())
+            {
+                yield return (complexStart + enumerator.ElementIndex, (string)enumerator.Current);
+            }
         }
     }
 
@@ -130,9 +246,19 @@ public static class UnicodeWidth
         }
 
         var width = 0;
-        foreach (var segment in Graphemes(clean))
+        if (IsStandaloneGraphemeRun(clean))
         {
-            width += GraphemeWidth(segment);
+            foreach (var ch in clean)
+            {
+                width += SingleUnitWidth(ch);
+            }
+        }
+        else
+        {
+            foreach (var segment in Graphemes(clean))
+            {
+                width += GraphemeWidth(segment);
+            }
         }
 
         lock (WidthCacheLock)
@@ -150,6 +276,15 @@ public static class UnicodeWidth
 
     /// <summary>Calculate the terminal width of a single grapheme cluster.</summary>
     public static int GraphemeWidth(string segment)
+    {
+        if (segment.Length == 1 && !char.IsSurrogate(segment[0]))
+        {
+            return SingleUnitWidth(segment[0]);
+        }
+        return GraphemeWidthSlow(segment);
+    }
+
+    private static int GraphemeWidthSlow(string segment)
     {
         if (segment == "\t")
         {
@@ -180,22 +315,24 @@ public static class UnicodeWidth
         {
             return 0;
         }
-        var baseRunes = baseText.EnumerateRunes().ToArray();
-        var cp = baseRunes[0].Value;
 
-        // Regional indicator symbols are usually rendered full-width.
-        if (cp is >= 0x1f1e6 and <= 0x1f1ff)
-        {
-            return 2;
-        }
-
-        var width = EastAsianWidth(cp);
-
+        var width = 0;
+        var isFirst = true;
         var followsMark = false;
-        for (var idx = 1; idx < baseRunes.Length; idx++)
+        foreach (var rune in baseText.EnumerateRunes())
         {
-            var rune = baseRunes[idx];
-            var single = rune.ToString();
+            if (isFirst)
+            {
+                isFirst = false;
+                var cp = rune.Value;
+                // Regional indicator symbols are usually rendered full-width.
+                if (cp is >= 0x1f1e6 and <= 0x1f1ff)
+                {
+                    return 2;
+                }
+                width = EastAsianWidth(cp);
+                continue;
+            }
             if (IsTerminalSpacingMarkRune(rune.Value))
             {
                 width += 1;
@@ -218,7 +355,6 @@ public static class UnicodeWidth
                 }
                 followsMark = false;
             }
-            _ = single;
         }
 
         return width;

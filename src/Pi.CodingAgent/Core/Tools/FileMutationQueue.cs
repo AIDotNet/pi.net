@@ -82,15 +82,12 @@ public static class FileMutationQueue
         var resolvedPath = Path.GetFullPath(filePath);
         try
         {
-            var target = File.ResolveLinkTarget(resolvedPath, returnFinalTarget: true);
-            return Task.FromResult(target?.FullName ?? resolvedPath);
+            var canonicalPath = Utils.Paths.CanonicalizePath(resolvedPath);
+            return Task.FromResult(Utils.Paths.GetPathComparisonKey(canonicalPath));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            // Node rethrows anything but ENOENT/ENOTDIR from realpath; the .NET probe has no such
-            // error surface, so every probe failure falls back to the resolved path like Node's
-            // missing-path case. The key only groups mutations, so this cannot change behavior.
-            return Task.FromResult(resolvedPath);
+            return Task.FromResult(Utils.Paths.GetPathComparisonKey(resolvedPath));
         }
     }
 }
