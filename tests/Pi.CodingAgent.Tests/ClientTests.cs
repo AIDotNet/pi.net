@@ -49,10 +49,10 @@ public class ClientTests : IAsyncDisposable
     {
         var name = "pcl" + Guid.NewGuid().ToString("N")[..8];
         var probeSocket = $"server-{ServerId}-0123456789ab.sock";
-        foreach (var baseDirectory in new[]
-                 {
-                     Path.GetTempPath(), Path.GetPathRoot(Directory.GetCurrentDirectory()) ?? ".",
-                 })
+        var bases = OperatingSystem.IsWindows()
+            ? new[] { Path.GetTempPath(), Path.GetPathRoot(Directory.GetCurrentDirectory()) ?? "." }
+            : new[] { Path.GetTempPath(), "/tmp", Path.GetPathRoot(Directory.GetCurrentDirectory()) ?? "." };
+        foreach (var baseDirectory in bases)
         {
             var candidate = Path.Combine(baseDirectory, name);
             if (Path.Combine(candidate, probeSocket).Length <= 108) return candidate;
