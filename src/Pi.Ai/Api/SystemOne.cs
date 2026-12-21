@@ -154,9 +154,7 @@ public static class SystemOne
             }
             var client = httpClient ?? OAuthHttp.Shared;
             var signal = options.Signal;
-            HttpResponseMessage response;
-            JsonObject? body;
-            (response, body) = await ProviderRetry.RetryAsync(async () =>
+            var body = await ProviderRetry.RetryAsync(async () =>
             {
                 using var perCallCts = CancellationTokenSource.CreateLinkedTokenSource(signal, cancellationToken);
                 if (options.TimeoutMs is { } timeout) perCallCts.CancelAfter(timeout);
@@ -172,15 +170,24 @@ public static class SystemOne
                 try
                 {
                     var httpResponse = await client.SendAsync(request, perCallCts.Token).ConfigureAwait(false);
+                    var responseHeaders = httpResponse.Headers.ToDictionary(
+                        kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase);
+                    if (options.OnResponse is { } onResponse)
+                    {
+                        await onResponse(new ProviderResponse
+                        {
+                            Status = (int)httpResponse.StatusCode,
+                            Headers = responseHeaders,
+                        }, model).ConfigureAwait(false);
+                    }
                     var text = await httpResponse.Content.ReadAsStringAsync(perCallCts.Token).ConfigureAwait(false);
                     if (!httpResponse.IsSuccessStatusCode)
                     {
                         throw new ProviderHttpException(
                             (int)httpResponse.StatusCode, text,
-                            headers: httpResponse.Headers.ToDictionary(
-                                kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase));
+                            headers: responseHeaders);
                     }
-                    return (httpResponse, JsonNode.Parse(text) as JsonObject);
+                    return JsonNode.Parse(text) as JsonObject;
                 }
                 catch (OperationCanceledException) when (!signal.IsCancellationRequested)
                 {
@@ -193,15 +200,6 @@ public static class SystemOne
                 Signal = signal,
             }).ConfigureAwait(false);
 
-            if (options.OnResponse is { } onResponse)
-            {
-                await onResponse(new ProviderResponse
-                {
-                    Status = (int)response.StatusCode,
-                    Headers = response.Headers.ToDictionary(
-                        kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase),
-                }, model).ConfigureAwait(false);
-            }
             var result = transport.Output(body ?? []);
             // 先解析 usage：答案畸形时请求同样已计费。
             var usage = ParseUsage(result["usage"], model);

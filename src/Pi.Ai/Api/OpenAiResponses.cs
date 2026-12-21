@@ -382,13 +382,22 @@ public static class OpenAiResponses
                     {
                         var httpResponse = await client.SendAsync(
                             request, HttpCompletionOption.ResponseHeadersRead, perCallCts.Token).ConfigureAwait(false);
+                        var responseHeaders = httpResponse.Headers.ToDictionary(
+                            kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase);
+                        if (options?.OnResponse is { } onResponse)
+                        {
+                            await onResponse(new ProviderResponse
+                            {
+                                Status = (int)httpResponse.StatusCode,
+                                Headers = responseHeaders,
+                            }, model).ConfigureAwait(false);
+                        }
                         if (!httpResponse.IsSuccessStatusCode)
                         {
                             var body = await httpResponse.Content.ReadAsStringAsync(perCallCts.Token).ConfigureAwait(false);
                             throw new ProviderHttpException(
                                 (int)httpResponse.StatusCode, body,
-                                headers: httpResponse.Headers.ToDictionary(
-                                    kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase));
+                                headers: responseHeaders);
                         }
                         return httpResponse;
                     }
@@ -406,16 +415,6 @@ public static class OpenAiResponses
                     MaxRetryDelayMs = options?.MaxRetryDelayMs,
                     Signal = signal,
                 }).ConfigureAwait(false);
-
-                if (options?.OnResponse is { } onResponse)
-                {
-                    await onResponse(new ProviderResponse
-                    {
-                        Status = (int)response.StatusCode,
-                        Headers = response.Headers.ToDictionary(
-                            kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase),
-                    }, model).ConfigureAwait(false);
-                }
 
                 stream.Push(new AssistantMessageEvent.Start(output.Snapshot()));
 

@@ -247,6 +247,10 @@ public static class LazyApis
         => ProviderStreamsFactory.FromStream((model, context, options) =>
             GoogleGenerativeAi.StreamSimple(model, context, options));
 
+    public static ProviderStreams GoogleInteractionsApi()
+        => ProviderStreamsFactory.FromStream((model, context, options) =>
+            GoogleInteractions.StreamSimple(model, context, options));
+
     public static ProviderStreams GoogleVertexApi()
         => ProviderStreamsFactory.FromStream((model, context, options) =>
             GoogleVertex.StreamSimple(model, context, options));

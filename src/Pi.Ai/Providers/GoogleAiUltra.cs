@@ -1,5 +1,6 @@
 using Pi.Ai.Api;
 using Pi.Ai.Auth;
+using Pi.Ai.Auth.OAuth;
 using Pi.Ai.Models;
 using Pi.Ai.Types;
 
@@ -35,14 +36,13 @@ public static class GoogleAiUltra
             Auth = new ProviderAuth
             {
                 OAuth = new LazyOAuthAuth("Google AI Ultra plan",
-                    () => throw new InvalidOperationException(
-                        "Google AI Ultra OAuth requires an app-registered client; provide a token-backed credential."),
+                    () => OAuthFlows.LoadGoogleAiUltra(client),
                     isSubscription: true,
                     loginLabel: LoginLabel,
                     signedInLabel: SignedInLabel),
             },
             Models = BuiltinCatalog.All(ProviderId),
-            Api = LazyApis.GoogleGenerativeAiApi(),
+            Api = LazyApis.GoogleInteractionsApi(),
         });
     }
 }

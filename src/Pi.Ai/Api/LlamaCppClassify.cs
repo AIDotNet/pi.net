@@ -266,13 +266,22 @@ public static class LlamaCppClassify
                 foreach (var (key, value) in headers) httpRequest.Headers.TryAddWithoutValidation(key, value);
             }
             var httpResponse = await httpClient.SendAsync(httpRequest, perCallCts.Token).ConfigureAwait(false);
+            var responseHeaders = httpResponse.Headers.ToDictionary(
+                kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase);
+            if (observe && options?.OnResponse is { } onResponse)
+            {
+                await onResponse(new ProviderResponse
+                {
+                    Status = (int)httpResponse.StatusCode,
+                    Headers = responseHeaders,
+                }, model).ConfigureAwait(false);
+            }
             var responseText = await httpResponse.Content.ReadAsStringAsync(perCallCts.Token).ConfigureAwait(false);
             if (!httpResponse.IsSuccessStatusCode)
             {
                 throw new ProviderHttpException(
                     (int)httpResponse.StatusCode, responseText,
-                    headers: httpResponse.Headers.ToDictionary(
-                        kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase));
+                    headers: responseHeaders);
             }
             var parsed = JsonNode.Parse(responseText) as JsonObject;
             return (httpResponse, parsed);
@@ -283,15 +292,6 @@ public static class LlamaCppClassify
             Signal = cancellationToken,
         }).ConfigureAwait(false);
 
-        if (observe && options?.OnResponse is { } onResponse)
-        {
-            await onResponse(new ProviderResponse
-            {
-                Status = (int)response.StatusCode,
-                Headers = response.Headers.ToDictionary(
-                    kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase),
-            }, model).ConfigureAwait(false);
-        }
         return new PostOutcome(response, json);
     }
 

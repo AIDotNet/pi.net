@@ -78,6 +78,14 @@ public abstract record Credential
         /// <summary>Radius：授权范围字符串（原始 scope）。</summary>
         [JsonPropertyName("scope")]
         public string? Scope { get; set; }
+
+        /// <summary>Google AI Ultra：DPoP 绑定的 P-256 私钥 JWK（kty/crv/x/y/d）。</summary>
+        [JsonPropertyName("dpopKey")]
+        public System.Text.Json.Nodes.JsonObject? DpopKey { get; set; }
+
+        /// <summary>Google AI Ultra：刷新响应返回的新 DPoP-Nonce。</summary>
+        [JsonPropertyName("dpopNonce")]
+        public string? DpopNonce { get; set; }
     }
 }
 

@@ -20,6 +20,7 @@ public sealed class ConfigurationSchemaTests
     [Theory]
     [InlineData("settings")]
     [InlineData("models")]
+    [InlineData("mcp")]
     [InlineData("theme")]
     [InlineData("keybindings")]
     public void SchemaArtifactsAreShippedWithTheirCanonicalIds(string name)
@@ -87,10 +88,35 @@ public sealed class ConfigurationSchemaTests
             "terminal",
             "markdown",
             "sessionShareDestination",
+            "extensionChangelogVersions",
+            "notices",
+            "radiusIntroShown",
+            "selfUpdateCommand",
         ];
         foreach (var key in keys)
         {
             Assert.True(properties.ContainsKey(key), $"settings.schema.json is missing '{key}'");
+        }
+        Assert.False(properties.ContainsKey("enableInstallTelemetry"), "settings.schema.json should not contain obsolete 'enableInstallTelemetry'");
+    }
+
+    [Fact]
+    public void ModelsSchemaIncludesV110CostAndCompatFields()
+    {
+        var defs = Load(Path.Combine(SchemasDir, "models.schema.json"))["$defs"]!.AsObject();
+        var modelCostProps = defs["ModelCost"]!["properties"]!.AsObject();
+        Assert.True(modelCostProps.ContainsKey("imageOutput"), "models.schema.json $defs.ModelCost is missing 'imageOutput'");
+
+        var compatProps = defs["ProviderCompat"]!["properties"]!.AsObject();
+        foreach (var key in new[]
+                 {
+                     "promptCacheKeyMode",
+                     "requiresNonNullAssistantContent",
+                     "requiresToolsWithToolHistory",
+                     "supportsMessageThreads",
+                 })
+        {
+            Assert.True(compatProps.ContainsKey(key), $"models.schema.json $defs.ProviderCompat is missing '{key}'");
         }
     }
 
