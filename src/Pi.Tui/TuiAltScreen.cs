@@ -124,7 +124,9 @@ public sealed class TuiAltScreen : TuiBase, IViewportTui
     private readonly LayoutRenderCache _layoutCache = new();
     private int _layoutCacheWidth = -1;
     private int _layoutCacheHeight = -1;
-    private bool _layoutInvalidatedDuringFrame;
+    // 失效版本由任意线程递增；缓存只在串行执行的 DoRender 内清空/读取，避免跨线程清字典。
+    private int _layoutInvalidationVersion;
+    private int _renderedInvalidationVersion;
     private readonly IComponent _implicitDocument;
     private readonly ScrollView _implicitScrollView;
     private readonly AltScreenFlashContainer _flashes;
@@ -195,8 +197,7 @@ public sealed class TuiAltScreen : TuiBase, IViewportTui
     /// <inheritdoc/>
     protected override void OnRenderInvalidated()
     {
-        _layoutCache.Clear();
-        _layoutInvalidatedDuringFrame = true;
+        Interlocked.Increment(ref _layoutInvalidationVersion);
     }
 
     /// <summary>Whether the viewport is pinned to the end of the output.</summary>
@@ -2123,16 +2124,26 @@ public sealed class TuiAltScreen : TuiBase, IViewportTui
             _layoutCacheWidth = width;
             _layoutCacheHeight = height;
         }
-        _layoutInvalidatedDuringFrame = false;
+        var versionBeforeRender = Volatile.Read(ref _layoutInvalidationVersion);
+        if (versionBeforeRender != _renderedInvalidationVersion)
+        {
+            _layoutCache.Clear();
+        }
         var nextLayout = Layout.RenderLayoutFrame(
             root, width, height, () => RequestRender(), () => RequestViewRender(), _layoutCache);
-        if (_layoutInvalidatedDuringFrame || RefreshSearch(nextLayout))
+        if (Volatile.Read(ref _layoutInvalidationVersion) != versionBeforeRender || RefreshSearch(nextLayout))
         {
-            // 渲染期间内容变了（组件在 Render 里改了状态）：用空缓存重跑一遍，避免复用旧输出。
+            // 渲染期间内容变了（组件在 Render 里改了状态，或另一线程请求了内容帧）：用空缓存重跑一遍，
+            // 避免复用旧输出。
             _layoutCache.Clear();
-            _layoutInvalidatedDuringFrame = false;
+            var rerenderVersion = Volatile.Read(ref _layoutInvalidationVersion);
             nextLayout = Layout.RenderLayoutFrame(
                 root, width, height, () => RequestRender(), () => RequestViewRender(), _layoutCache);
+            _renderedInvalidationVersion = rerenderVersion;
+        }
+        else
+        {
+            _renderedInvalidationVersion = versionBeforeRender;
         }
         // Resolve fake cursors before highlighting and compositing, which only track SGR codes
         var screen = ResolveFakeCursors(nextLayout.Lines.Select(line => Osc133ZonePrefix.Replace(line, "")).ToArray());

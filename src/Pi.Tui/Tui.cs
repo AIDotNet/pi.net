@@ -249,6 +249,10 @@ public abstract partial class TuiBase : Container, ITui
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
 
     private readonly object _renderLock = new();
+    // 渲染必须串行：.NET 的 Timer/ThreadPool 回调可以并发进入 DoRender，而主屏差分渲染依赖
+    // 上一帧的光标状态，两帧交错写出会重复/错位（上游单线程事件循环不存在这个问题）。
+    private readonly object _renderExecutionLock = new();
+    private bool _resetRenderStatePending;
     private readonly HashSet<Func<string, TuiInputListenerResult?>> _inputListeners = new();
     private readonly List<OverlayStackEntry> _overlayStack = new();
 
@@ -293,6 +297,9 @@ public abstract partial class TuiBase : Container, ITui
     protected TuiBase(ITerminal terminal, bool? showHardwareCursor = null)
     {
         Terminal = terminal;
+        // 让首次 RequestRender 也遵守 16ms 节流间隔：.NET 的 Timer(0) 可以在调用线程返回前
+        // 就在线程池上开跑（JS 的 nextTick 不会），Start() 后的同步代码会与首帧写入交错。
+        _lastRenderAt = NowMs();
         _showHardwareCursor = showHardwareCursor ?? Environment.GetEnvironmentVariable("PI_HARDWARE_CURSOR") == "1";
         _clearOnShrink = Environment.GetEnvironmentVariable("PI_CLEAR_ON_SHRINK") == "1";
     }
@@ -924,13 +931,16 @@ public abstract partial class TuiBase : Container, ITui
 
     public void RenderNow(bool force = false)
     {
-        if (force)
+        lock (_renderLock)
         {
-            ResetRenderState();
+            if (force)
+            {
+                _resetRenderStatePending = true;
+            }
+            _renderRequested = false;
+            CancelRenderTimerLocked();
+            _lastRenderAt = NowMs();
         }
-        _renderRequested = false;
-        CancelRenderTimer();
-        _lastRenderAt = NowMs();
         RenderGuarded();
     }
 
@@ -958,7 +968,10 @@ public abstract partial class TuiBase : Container, ITui
     {
         if (force)
         {
-            ResetRenderState();
+            lock (_renderLock)
+            {
+                _resetRenderStatePending = true;
+            }
             RequestImmediateRender();
             return;
         }
@@ -975,6 +988,9 @@ public abstract partial class TuiBase : Container, ITui
 
     private void RequestImmediateRender()
     {
+        // 输入等立即渲染同样代表内容已变（上游 requestImmediateRender 会置 contentChanged = true）；
+        // 否则全屏渲染器的跨帧布局缓存不会失效，输入框改了状态也会继续画上一帧的行。
+        OnRenderInvalidated();
         lock (_renderLock)
         {
             CancelRenderTimerLocked();
@@ -1002,14 +1018,6 @@ public abstract partial class TuiBase : Container, ITui
         });
     }
 
-    private void CancelRenderTimer()
-    {
-        lock (_renderLock)
-        {
-            CancelRenderTimerLocked();
-        }
-    }
-
     /// <summary>
     /// 在 <see cref="Stop"/> 可观察的停止点内执行渲染：Stop 会等待已开始的渲染结束，
     /// 从而保证返回后不再访问终端或主题。
@@ -1017,25 +1025,35 @@ public abstract partial class TuiBase : Container, ITui
     private void RenderGuarded()
     {
         var threadId = Environment.CurrentManagedThreadId;
-        lock (_renderLock)
+        lock (_renderExecutionLock)
         {
-            if (_stopped) return;
-            _rendersInProgress++;
-            _renderThreadsInProgress[threadId] = _renderThreadsInProgress.GetValueOrDefault(threadId) + 1;
-        }
-        try
-        {
-            DoRender();
-        }
-        finally
-        {
+            bool resetState;
             lock (_renderLock)
             {
-                _rendersInProgress--;
-                var remaining = _renderThreadsInProgress.GetValueOrDefault(threadId) - 1;
-                if (remaining == 0) _renderThreadsInProgress.Remove(threadId);
-                else _renderThreadsInProgress[threadId] = remaining;
-                if (_rendersInProgress == 0) Monitor.PulseAll(_renderLock);
+                if (_stopped) return;
+                resetState = _resetRenderStatePending;
+                _resetRenderStatePending = false;
+                _rendersInProgress++;
+                _renderThreadsInProgress[threadId] = _renderThreadsInProgress.GetValueOrDefault(threadId) + 1;
+            }
+            try
+            {
+                if (resetState)
+                {
+                    ResetRenderState();
+                }
+                DoRender();
+            }
+            finally
+            {
+                lock (_renderLock)
+                {
+                    _rendersInProgress--;
+                    var remaining = _renderThreadsInProgress.GetValueOrDefault(threadId) - 1;
+                    if (remaining == 0) _renderThreadsInProgress.Remove(threadId);
+                    else _renderThreadsInProgress[threadId] = remaining;
+                    if (_rendersInProgress == 0) Monitor.PulseAll(_renderLock);
+                }
             }
         }
     }
