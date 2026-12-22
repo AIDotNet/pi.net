@@ -352,6 +352,29 @@ public static partial class Paths
         }
     }
 
+    [GeneratedRegex("^(https?|mailto|file):", RegexOptions.IgnoreCase)]
+    private static partial Regex LinkSchemeRegex();
+
+    /// <summary>行号后缀：<c>a.ts:12</c>、<c>a.ts:12:3</c>、<c>a.ts#L12</c>、<c>a.ts#L12-L20</c>。</summary>
+    [GeneratedRegex(@"(:\d+(:\d+)?|#L\d+(-L?\d+)?)$")]
+    private static partial Regex LinkLineSuffixRegex();
+
+    /// <summary>
+    /// 上游 1.11.0 <c>resolveLinkUrl</c>：终端可打开的 Markdown 链接 URL。
+    /// http/https/mailto/file 原样返回；否则按 cwd 解析文件路径（去掉行号后缀），
+    /// 只有文件存在才返回 <c>file://</c> URL，否则 null。
+    /// </summary>
+    public static string? ResolveLinkUrl(string href, string cwd)
+    {
+        if (LinkSchemeRegex().IsMatch(href)) return href;
+        var filePath = LinkLineSuffixRegex().Replace(href, "");
+        if (string.IsNullOrEmpty(filePath)) return null;
+        var absolutePath = ResolvePath(filePath, cwd);
+        return File.Exists(absolutePath) || Directory.Exists(absolutePath)
+            ? new Uri(Path.GetFullPath(absolutePath)).AbsoluteUri
+            : null;
+    }
+
     /// <summary>The user's home directory, matching Node's <c>os.homedir()</c> for the common cases.</summary>
     internal static string GetHomeDirectory()
     {

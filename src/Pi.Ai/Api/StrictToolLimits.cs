@@ -40,9 +40,29 @@ public static class StrictToolLimits
         });
     }
 
+    /// <summary>上游 1.11.0：Claude 5.6+ 拒绝 strict schema 中不属于 JSON Schema 的关键字（如 OpenAPI nullable、x-order）。</summary>
+    private const string StrictToolSchemaErrorMessage = "is not supported, because it is not a JSON Schema keyword";
+
     /// <summary>这个错误文案是不是在说「请求的 strict 工具集超出了 provider 的容量」。</summary>
     public static bool IsStrictToolLimitErrorMessage(string message)
         => LimitErrorMessages.Any(entry => message.Contains(entry, StringComparison.Ordinal));
+
+    /// <summary>
+    /// 上游 1.11.0 <c>strictToolRejectionReason</c>：返回拒绝原因
+    /// （<c>strict_tool_limits_exceeded</c> / <c>strict_tool_schema_unsupported</c>），否则 null。
+    /// </summary>
+    public static string? StrictToolRejectionReason(string message)
+    {
+        if (LimitErrorMessages.Any(entry => message.Contains(entry, StringComparison.Ordinal)))
+        {
+            return "strict_tool_limits_exceeded";
+        }
+        if (message.Contains(StrictToolSchemaErrorMessage, StringComparison.Ordinal))
+        {
+            return "strict_tool_schema_unsupported";
+        }
+        return null;
+    }
 
     /// <summary>记下某会话的 strict 工具集已被拒；无 session 时不记，最多保留 MaxSessions 个。</summary>
     public static void MarkExceeded(string? sessionId)

@@ -969,9 +969,10 @@ public static class AnthropicMessages
     /// 这个 400 是不是「strict 工具集超出容量」——只有这种拒绝值得把 prefer 工具降级重发一次。
     /// Anthropic 的错误体是 <c>{"type":"error","error":{"type":"invalid_request_error","message":"…"}}</c>。
     /// </summary>
-    internal static bool IsStrictToolLimitRejection(ProviderHttpException error)
+    /// <summary>上游 1.11.0：解析 strict 工具被拒绝的原因（容量上限或 schema 含非 JSON Schema 关键字）。</summary>
+    internal static string? StrictToolRejectionReasonOf(ProviderHttpException error)
     {
-        if (error.Status != 400) return false;
+        if (error.Status != 400) return null;
 
         var errorType = "";
         var message = error.Message;
@@ -985,12 +986,15 @@ public static class AnthropicMessages
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
 
-        if (errorType != "invalid_request_error") return false;
-        return ConstrainedSampling.IsStrictToolLimitErrorMessage(message);
+        if (errorType != "invalid_request_error") return null;
+        return StrictToolLimits.StrictToolRejectionReason(message);
     }
+
+    internal static bool IsStrictToolLimitRejection(ProviderHttpException error)
+        => StrictToolRejectionReasonOf(error) is not null;
 
     /// <summary>
     /// 转换结果里有没有「真的以 strict 发出、且声明为 prefer」的工具。
@@ -1061,7 +1065,7 @@ public static class AnthropicMessages
         "end_turn" or "stop_sequence" or "pause_turn" => StopReason.Stop,
         "max_tokens" => StopReason.Length,
         "tool_use" => StopReason.ToolUse,
-        "refusal" or "sensitive" => StopReason.Error,
+        "refusal" or "sensitive" or "schema_enforcement_failed" => StopReason.Error,
         _ => StopReason.Stop,
     };
 
@@ -1081,6 +1085,9 @@ public static class AnthropicMessages
             // We don't supply stop sequences, so this should never happen.
             "stop_sequence" => (StopReason.Stop, null),
             "sensitive" => (StopReason.Error, "Provider stopped with: sensitive"),
+            // 上游 1.11.0：Claude 5.6+ 输出无法匹配 strict schema；回复不可用、可重试。
+            "schema_enforcement_failed" => (StopReason.Error,
+                "Claude's output did not match a strict schema (schema_enforcement_failed); the request can be sent again"),
             _ => throw new InvalidOperationException($"Unhandled stop reason: {reason}"),
         };
 
@@ -1163,6 +1170,7 @@ public static class AnthropicMessages
                 // prefer 工具的原始 schema 再发一次；require 工具保持 strict（上游 #10409）。
                 // 上游 1.5.1（#11626）：同一会话此前被拒过就一开始就降级，别每轮白挨一次 400。
                 var disablePreferredStrictTools = StrictToolLimits.HasExceeded(options?.SessionId);
+                var hasPreferredStrictTools = false;
                 // 上游 1.5.1（#11545）：仅当启用消息线程、有 sessionId 且 cacheRetention 非 none 时启用。
                 // disableContinuation（重放/缓存预热）只抑制「使用线程」，仍发送 threads beta。
                 var threadSessionId = compat.SupportsMessageThreads && cacheSessionId is not null
@@ -1177,6 +1185,7 @@ public static class AnthropicMessages
                     var built = BuildParamsForRequest(
                         model, normalizedContext, isOAuth, options, compat, disablePreferredStrictTools,
                         messageThreads: threadSessionId is not null, claudeCodeToolNames: claudeCodeToolNames);
+                    hasPreferredStrictTools = built.HasPreferredStrictTools;
                     payload = built.Params;
                     if (options?.OnPayload is { } onPayload)
                     {
@@ -1290,7 +1299,10 @@ public static class AnthropicMessages
                             "anthropic_strict_tools_fallback",
                             DateTimeOffset.Now.ToUnixTimeMilliseconds(),
                             new DiagnosticErrorInfo(null, error.Message, null, null),
-                            new JsonObject { ["reason"] = "strict_tool_limits_exceeded" }));
+                            new JsonObject
+                            {
+                                ["reason"] = StrictToolRejectionReasonOf(error) ?? "strict_tool_limits_exceeded",
+                            }));
                     }
                 }
 
@@ -1611,6 +1623,17 @@ public static class AnthropicMessages
                 if (output.StopReason == StopReason.Pending)
                 {
                     throw new InvalidOperationException("Anthropic stream ended without a stop reason");
+                }
+                // 上游 1.11.0：schema_enforcement_failed 的回复不可用且可重试；会话的 prefer 工具
+                // 从下一次请求起直接按非 strict 发送，避免再次触发。
+                if (output.RawStopReason == "schema_enforcement_failed" && hasPreferredStrictTools)
+                {
+                    StrictToolLimits.MarkExceeded(options?.SessionId);
+                    output.Diagnostics.Add(new AssistantMessageDiagnostic(
+                        "anthropic_strict_tools_fallback",
+                        DateTimeOffset.Now.ToUnixTimeMilliseconds(),
+                        null,
+                        new JsonObject { ["reason"] = "schema_enforcement_failed" }));
                 }
                 if (output.StopReason is StopReason.Aborted or StopReason.Error)
                 {

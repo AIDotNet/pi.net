@@ -39,14 +39,27 @@ public static class GoogleShared
     /// </summary>
     public static bool UsesGoogleThinkingLevel(ModelSpec model)
     {
-        var id = model.Id.ToLowerInvariant();
+        // 上游 1.11.0：先读 compat.thinkingConfig（"level" / "budget"）；未设置时才按模型 ID 推断，
+        // 供 models.json 自定义模型使用。内置目录已为所有 Google/Vertex 模型写入该旗标。
+        var format = model.Compat?.Str("thinkingConfig");
+        return format is not null ? format == "level" : UsesThinkingLevelById(model.Id);
+    }
+
+    /// <summary>上游 1.11.0 <c>usesThinkingLevelById</c>：按模型 ID 判断是否使用 thinkingLevel。</summary>
+    public static bool UsesThinkingLevelById(string modelId)
+    {
+        var id = modelId.ToLowerInvariant();
         return System.Text.RegularExpressions.Regex.IsMatch(id, @"gemini-3(?:\.\d+)?-(?:pro|flash)")
             // Gemini 4 及以后（如 gemini-4-argon）：Vertex 拒收 thinkingBudget，Gemini API 又忽略档位（#10890）。
-            || System.Text.RegularExpressions.Regex.IsMatch(id, @"gemini-(?:[4-9]|[1-9]\d)")
+            || (GetGeminiMajorVersion(modelId) ?? 0) >= 4
             || id is "gemini-flash-latest" or "gemini-flash-lite-latest"
             // 托管 Gemma 4 的两种命名：gemma-4-* 与 gemma4-*。
             || System.Text.RegularExpressions.Regex.IsMatch(id, @"gemma-?4");
     }
+
+    /// <summary>上游 1.11.0 <c>isGemini3OrLaterById</c>：按 ID 的 Gemini 主版本是否 ≥ 3。</summary>
+    public static bool IsGemini3OrLaterById(string modelId)
+        => (GetGeminiMajorVersion(modelId) ?? 0) >= 3;
 
     /// <summary>pi 档位 → Google wire 档位。对应 TS <c>toGoogleThinkingLevel</c>。</summary>
     public static string ToGoogleThinkingLevel(string level) => level switch
@@ -102,18 +115,19 @@ public static class GoogleShared
 
     /// <summary>经 Google API 的哪些模型要求 functionCall/functionResponse 显式 ID。对应 TS <c>requiresToolCallId</c>。</summary>
     public static bool RequiresToolCallId(string modelId)
-    {
-        var geminiMajorVersion = GetGeminiMajorVersion(modelId);
-        return modelId.StartsWith("claude-", StringComparison.Ordinal)
+        => modelId.StartsWith("claude-", StringComparison.Ordinal)
             || modelId.StartsWith("gpt-oss-", StringComparison.Ordinal)
-            || (geminiMajorVersion is { } version && version >= 3);
-    }
+            || IsGemini3OrLaterById(modelId);
 
-    /// <summary>模型 id 的 Gemini 主版本号（无则 null）。对应 TS <c>getGeminiMajorVersion</c>。</summary>
+    /// <summary>上游 1.11.0：先读 compat.requiresToolCallId，未设置时才回退到模型 ID 检查（models.json）。</summary>
+    public static bool RequiresToolCallId(ModelSpec model)
+        => model.Compat?.Bool("requiresToolCallId") ?? RequiresToolCallId(model.Id);
+
+    /// <summary>模型 id 的 Gemini 主版本号（无则 null）。对应 TS <c>getGeminiMajorVersion</c>（不锚定开头，兼容带前缀 ID）。</summary>
     public static int? GetGeminiMajorVersion(string modelId)
     {
         var match = System.Text.RegularExpressions.Regex.Match(
-            modelId.ToLowerInvariant(), @"^gemini(?:-live)?-(\d+)");
+            modelId.ToLowerInvariant(), @"gemini(?:-live)?-(\d+)");
         return match.Success ? int.Parse(match.Groups[1].Value) : null;
     }
 
@@ -144,7 +158,7 @@ public static class GoogleShared
         // Gemini 要求 ^[a-zA-Z0-9_-]+$（最长 64）。
         string NormalizeToolCallId(string id)
         {
-            if (!RequiresToolCallId(model.Id)) return id;
+            if (!RequiresToolCallId(model)) return id;
             var chars = id.Select(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_').ToArray();
             return chars.Length > 64 ? new string(chars[..64]) : new string(chars);
         }
@@ -250,7 +264,7 @@ public static class GoogleShared
                                             (toolCall.Arguments as System.Text.Json.Nodes.JsonNode)?.ToJsonString() ?? "{}")
                                         ?? [],
                                 };
-                                if (RequiresToolCallId(model.Id)) functionCall["id"] = toolCall.Id;
+                                if (RequiresToolCallId(model)) functionCall["id"] = toolCall.Id;
                                 var part = new JsonObject { ["functionCall"] = functionCall };
                                 if (thoughtSignature is not null) part["thoughtSignature"] = thoughtSignature;
                                 parts.Add(part);
@@ -304,7 +318,7 @@ public static class GoogleShared
                         },
                     };
                     if (hasImages && modelSupportsMultimodalFunctionResponse) functionResponse["parts"] = imageParts;
-                    if (RequiresToolCallId(model.Id)) functionResponse["id"] = toolResult.ToolCallId;
+                    if (RequiresToolCallId(model)) functionResponse["id"] = toolResult.ToolCallId;
 
                     var functionResponsePart = new JsonObject { ["functionResponse"] = functionResponse };
 
@@ -456,9 +470,10 @@ public static class GoogleShared
         return new JsonArray(new JsonObject { ["functionDeclarations"] = declarations });
     }
 
-    /// <summary>Gemini 3+ 在受验工具调用模式下要求必填参数。对应 TS <c>supportsGoogleStrictToolSampling</c>。</summary>
-    public static bool SupportsGoogleStrictToolSampling(string modelId)
-        => GetGeminiMajorVersion(modelId) is { } version && version >= 3;
+    /// <summary>Gemini 3+ 在受验工具调用模式下要求必填参数。对应 TS <c>supportsGoogleStrictToolSampling</c>。
+    /// 上游 1.11.0：先读 compat.supportsStrictMode，未设置时才按模型 ID 推断。</summary>
+    public static bool SupportsGoogleStrictToolSampling(ModelSpec model)
+        => model.Compat?.Bool("supportsStrictMode") ?? IsGemini3OrLaterById(model.Id);
 
     /// <summary>tool choice 字符串 → Gemini mode。对应 TS <c>mapToolChoice</c>。</summary>
     public static string MapToolChoice(string choice) => choice switch

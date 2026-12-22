@@ -201,8 +201,11 @@ public static class BedrockConverseStream
                         output.Diagnostics.Add(new AssistantMessageDiagnostic(
                             "bedrock_strict_tools_fallback",
                             DateTimeOffset.Now.ToUnixTimeMilliseconds(),
-                            new DiagnosticErrorInfo(null, BedrockErrorMessage(error), null, null),
-                            new JsonObject { ["reason"] = "strict_tool_limits_exceeded" }));
+                        new DiagnosticErrorInfo(null, BedrockErrorMessage(error), null, null),
+                        new JsonObject
+                        {
+                            ["reason"] = StrictToolRejectionReasonOf(error) ?? "strict_tool_limits_exceeded",
+                        }));
                     }
                 }
 
@@ -1421,11 +1424,13 @@ public static class BedrockConverseStream
     /// <c>BedrockRuntimeServiceException.name === "ValidationException"</c> 对应 HTTP 400 + 错误体文案
     /// （上游 #11416）。
     /// </summary>
+    internal static string? StrictToolRejectionReasonOf(ProviderHttpException error)
+        => error.Status == 400
+            ? StrictToolLimits.StrictToolRejectionReason(BedrockErrorMessage(error))
+            : null;
+
     internal static bool IsStrictToolLimitRejection(ProviderHttpException error)
-    {
-        if (error.Status != 400) return false;
-        return ConstrainedSampling.IsStrictToolLimitErrorMessage(BedrockErrorMessage(error));
-    }
+        => StrictToolRejectionReasonOf(error) is not null;
 
     /// <summary>结构化失败诊断（status/errorCode/requestId）。对应 TS <c>appendBedrockFailureDiagnostic</c>。</summary>
     private static void AppendBedrockFailureDiagnostic(

@@ -56,6 +56,8 @@ public sealed class SettingsConfig
     public IReadOnlyList<string> AvailableThemes { get; init; } = [];
     public bool HideThinkingBlock { get; init; }
     public string MermaidRenderingMode { get; init; } = "off";
+
+    public bool ShowLinkUrls { get; init; }
     public bool ShowCacheMissNotices { get; init; }
     public bool CollapseChangelog { get; init; }
     public bool EnableInstallTelemetry { get; init; }
@@ -98,6 +100,8 @@ public sealed class SettingsCallbacks
     public Action<string>? OnThemePreview { get; init; }
     public Action<bool>? OnHideThinkingBlockChange { get; init; }
     public Action<string>? OnMermaidRenderingModeChange { get; init; }
+
+    public Action<bool>? OnShowLinkUrlsChange { get; init; }
     public Action<bool>? OnShowCacheMissNoticesChange { get; init; }
     public Action<bool>? OnCollapseChangelogChange { get; init; }
     public Action<bool>? OnEnableInstallTelemetryChange { get; init; }
@@ -592,6 +596,14 @@ public sealed class SettingsSelectorComponent : Container
             },
             new()
             {
+                Id = "show-link-urls",
+                Label = "Show link URLs",
+                Description = "Print link targets after link text, also when the terminal makes links clickable",
+                CurrentValue = config.ShowLinkUrls ? "true" : "false",
+                Values = ["true", "false"],
+            },
+            new()
+            {
                 Id = "cache-miss-notices",
                 Label = "Cache miss notices",
                 Description = "Show transcript notices for cache costs and provider recovery diagnostics",
@@ -1019,6 +1031,9 @@ public sealed class SettingsSelectorComponent : Container
                         break;
                     case "mermaid-rendering":
                         callbacks.OnMermaidRenderingModeChange?.Invoke(newValue);
+                        break;
+                    case "show-link-urls":
+                        callbacks.OnShowLinkUrlsChange?.Invoke(newValue == "true");
                         break;
                     case "cache-miss-notices":
                         callbacks.OnShowCacheMissNoticesChange?.Invoke(newValue == "true");

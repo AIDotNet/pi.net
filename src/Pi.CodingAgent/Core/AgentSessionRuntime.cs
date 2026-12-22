@@ -115,6 +115,12 @@ public sealed class AgentSessionRuntime
     // 已经由 TakeUnreportedDiagnostics() 交出去的诊断（type + message），避免每次替换重复播报。
     private readonly HashSet<string> _reportedDiagnosticKeys = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 会话替换时被退休的模型运行时凭据写入（上游 1.11.0 <c>retiredCredentialWrites</c>）：
+    /// 退出前一并等待，避免旧运行时已开始的 OAuth 刷新丢失轮换后的 refresh token（#11692）。
+    /// </summary>
+    private readonly HashSet<Task> _retiredCredentialWrites = [];
+
     private Func<AgentSession, Task>? _rebindSession;
     private Action? _beforeSessionInvalidate;
 
@@ -351,8 +357,22 @@ public sealed class AgentSessionRuntime
             BuildSessionShutdownEvent(SessionEventReason.Quit));
         _beforeSessionInvalidate?.Invoke();
         Session.Dispose();
-        // 上游 1.5.1 #11692：退出前等待进行中的凭据写入（OAuth 刷新）落盘，避免丢失新 token。
-        await _services.ModelRuntime.SettleCredentialWritesAsync().ConfigureAwait(false);
+        // 上游 1.5.1 #11692 / 1.11.0：退出前等待当前运行时与先前被替换运行时的凭据写入落盘，
+        // 避免 OAuth 刷新已用掉一次性 refresh token 却未保存新 token。
+        Task[] retired;
+        lock (_retiredCredentialWrites)
+        {
+            retired = [.. _retiredCredentialWrites];
+        }
+
+        await Task.WhenAll([
+            _services.ModelRuntime.SettleCredentialWritesAsync(),
+            .. retired.Select(task => task.ContinueWith(
+                static settled => _ = settled.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default)),
+        ]).ConfigureAwait(false);
     }
 
     private async Task<SessionReplacementResult> EmitBeforeSwitchAsync(
@@ -394,10 +414,34 @@ public sealed class AgentSessionRuntime
 
     private void Apply(CreateAgentSessionRuntimeResult result)
     {
+        // 上游 1.11.0：工厂可能让每个会话共用同一个模型运行时；只有真的被替换的那个才退休。
+        // 退休后旧运行时不再启动新的目录刷新/OAuth 刷新，其进行中的凭据写入由本对象追踪。
+        var previousModelRuntime = _services.ModelRuntime;
         _session = result.Session;
         _services = result.Services;
         _diagnostics = result.Diagnostics;
         _modelFallbackMessage = result.ModelFallbackMessage;
+        if (!ReferenceEquals(result.Services.ModelRuntime, previousModelRuntime))
+        {
+            var settling = previousModelRuntime.DisposeAsync();
+            lock (_retiredCredentialWrites)
+            {
+                _retiredCredentialWrites.Add(settling);
+            }
+
+            _ = settling.ContinueWith(
+                task =>
+                {
+                    _ = task.Exception;
+                    lock (_retiredCredentialWrites)
+                    {
+                        _retiredCredentialWrites.Remove(settling);
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
     }
 
     private async Task FinishSessionReplacementAsync(Func<IReplacedSessionContext, Task>? withSession = null)

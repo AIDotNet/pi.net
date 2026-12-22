@@ -784,8 +784,8 @@ public class CoreProviderComposerTests
         Assert.Equal("1", headers!["X-Override"]);
         Assert.Equal("2", headers["X-Def"]);
         Assert.Equal("3", headers["X-Ext"]);
-        // Extension declarations win over models.json definitions, which win over overrides.
-        Assert.Equal("extension", headers["X-Shared"]);
+        // 上游 1.11.0：定义 → 扩展声明 → 覆盖表（覆盖头最后应用，优先于扩展模型的头）。
+        Assert.Equal("override", headers["X-Shared"]);
     }
 
     [Fact]
@@ -904,7 +904,7 @@ public class CoreProviderComposerTests
             Compose("p", BaseWithKey("p", Model("a")), config, null));
 
         Assert.Equal(
-            "Provider p: must specify \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".",
+            "Provider p: must specify \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", \"imageModelOverrides\", \"classifierModelOverrides\", or \"models\".",
             error.Message);
     }
 

@@ -49,7 +49,7 @@ IMPLEMENTED = [
     ("resolvelink", "src/Pi.Tui/Components/Markdown.cs MarkdownTheme.ResolveLink；tests/Pi.Tui.Tests/V1110Tests.cs"),
     ("showlinkurls", "src/Pi.Tui/Components/Markdown.cs MarkdownTheme.ShowLinkUrls；tests/Pi.Tui.Tests/V1110Tests.cs"),
     ("markdown links whose href is not an http", "src/Pi.Tui/Components/Markdown.cs DefaultLinkUrl + ResolveLink；tests/Pi.Tui.Tests/V1110Tests.cs"),
-    ("markdown links to relative or absolute file paths", "同 Markdown.cs ResolveLink/ShowLinkUrls；tests/Pi.Tui.Tests/V1110Tests.cs"),
+    ("markdown links to relative or absolute file paths", "src/Pi.Tui/Components/Markdown.cs ResolveLink/ShowLinkUrls + src/Pi.CodingAgent/Utils/Paths.cs ResolveLinkUrl + InteractiveMode.Events.cs 接线；tests/{Pi.Tui.Tests,Pi.CodingAgent.Tests}/V1110Tests.cs"),
     ("thinking level selectors showing token budgets", "src/Pi.CodingAgent/Modes/Interactive/Components/{ThinkingSelector,SettingsSelector}.cs 去掉 (~Nk tokens)；tests/Pi.CodingAgent.Tests/V1110Tests.cs"),
     ("dropping a leading `@`", "src/Pi.CodingAgent/Core/Tools/ToolPathUtils.cs + src/Pi.Durable/Tools/ToolPaths.cs 保留前导 @"),
     ("turning unicode spaces", "src/Pi.CodingAgent/Core/Tools/ToolPathUtils.cs + src/Pi.Durable/Tools/ToolPaths.cs 原样优先 + macOS 变体 + 精确 Unicode 空格回退"),
@@ -63,6 +63,16 @@ IMPLEMENTED = [
     ("**`@` file completion inserts plain paths**", "同 src/Pi.Tui/Autocomplete.cs + Editor.cs；tests/Pi.Tui.Tests/V1110Tests.cs"),
     ("fuzzy search ranking the wrong model", "src/Pi.Tui/Fuzzy.cs anchor 对齐 + 调换查询择优；tests/Pi.Tui.Tests/FuzzyTests.cs"),
     ("file completion inserts selected files and directories", "src/Pi.Tui/Autocomplete.cs AutocompleteItem.Trigger + ApplyCompletion + BuildCompletionValue 保护；Editor.cs CompletionView/ApplyAutocompleteItem；tests/Pi.Tui.Tests/V1110Tests.cs"),
+    ("thinkingconfig", "src/Pi.Ai/Api/GoogleShared.cs UsesThinkingLevel/RequiresToolCallId/SupportsGoogleStrictToolSampling 读取 compat；GoogleGenerativeAi.cs；ModelData/{google,google-vertex}.json；models.schema.json；tests/Pi.Ai.Tests/V1110Tests.cs"),
+    ("ids have no version", "src/Pi.Ai/Api/GoogleShared.cs 不锚定主版本号 + 目录 compat 旗标；src/Pi.Ai/ModelData/{google,google-vertex}.json；tests/Pi.Ai.Tests/V1110Tests.cs"),
+    ("decision and image models in `models.json`", "src/Pi.CodingAgent/Core/ModelConfig.cs + ProviderComposer.cs 支持 type=image/classifier；tests/Pi.CodingAgent.Tests/V1110Tests.cs"),
+    ("decision and image models to `models.json`", "同 ModelConfig.cs/ProviderComposer.cs（NonChatModelFromJson）；tests/Pi.CodingAgent.Tests/V1110Tests.cs"),
+    ("imagemodeloverrides", "src/Pi.CodingAgent/Core/ModelConfig.cs + ProviderComposer.cs 类型化覆盖；tests/Pi.CodingAgent.Tests/V1110Tests.cs"),
+    ("override `headers` losing", "src/Pi.CodingAgent/Core/ProviderComposer.cs RawModelHeaders 定义→扩展→覆盖顺序；tests/Pi.CodingAgent.Tests/{V1110Tests,CoreProviderComposerTests}.cs"),
+    ("clickable markdown file links", "src/Pi.CodingAgent/Utils/Paths.cs ResolveLinkUrl；InteractiveMode.Events.cs GetMarkdownThemeWithSettings；Core/SettingsManager.cs showLinkUrls；tests/Pi.CodingAgent.Tests/V1110Tests.cs"),
+    ("added the `markdown.showlinkurls` setting", "src/Pi.CodingAgent/Core/SettingsManager.cs Get/SetShowLinkUrls；SettingsSelector.cs；settings.schema.json"),
+    ("keyword outside json schema", "src/Pi.Ai/Api/StrictToolLimits.cs StrictToolRejectionReason + AnthropicMessages.cs/BedrockConverseStream.cs 降级与诊断；tests/Pi.Ai.Tests/V1110Tests.cs"),
+    ("schema_enforcement_failed` stop reason", "src/Pi.Ai/Api/AnthropicMessages.cs MapStopReasonDetailed/MapStopReason + 会话降级；src/Pi.Ai/Utils/Retry.cs 可重试；tests/Pi.Ai.Tests/V1110Tests.cs"),
     ("recordusage(tx", "src/Pi.Durable/Harness/Usage.cs RecordUsageAsync 已公开导出（上游 1.11.0 导出项）"),
     ("tool_unavailable` diagnostic now reads", "src/Pi.CodingAgent/Extensions/Codemode/CodemodeTool.cs DirectCallError 为 codemode 直呼提供可操作文案"),
 ]
@@ -89,10 +99,6 @@ def classify(pkg, body):
         return NA, "上游为 TS TUI 的逐帧/缓存/Intl.Segmenter 纯性能改动；端口 Pi.Tui 是独立 .NET 渲染管线，无相同实现与瓶颈"
 
     # 先排除与已移植关键词重叠、但本身属不同修复的条目
-    if "schema_enforcement_failed" in b or "strict: \"prefer\"" in b:
-        return NA, "上游为 Claude 5.6 strict 工具重试状态机；端口 AnthropicMessages 采用既有 strict 工具发送策略"
-    if "added the `markdown.showlinkurls` setting" in b:
-        return NA, "端口 MarkdownTheme.ShowLinkUrls 已实现（tests/Pi.Tui.Tests/V1110Tests.cs），但 /settings 设置项无宿主消费方"
 
     for key, evidence in IMPLEMENTED:
         if key in b:
@@ -143,14 +149,8 @@ def classify(pkg, body):
         return NA, "上游为 TS compat 包的函数式注册表；端口由 IProvider.ClassifierApis + IClassifierProvider 静态分派"
     if "llama.cpp's api going to" in b:
         return NA, "上游修 TS 多客户端动态切换；端口 CreatedProvider 按单一 Api/ApiByApi 分派，无该切换路径"
-    if "schema_enforcement_failed" in b:
-        return NA, "上游为 Claude 5.6 strict 工具重试状态机；端口 AnthropicMessages 采用既有 strict 工具发送策略"
     if "radius credentials being sent to another gateway" in b or "cached radius catalog of another gateway" in b:
         return NA, "端口已加入 OAuth.Gateway / ModelsStoreEntry.Source 字段；网关校验逻辑属宿主侧会话管理，端口无对应消费方"
-    if "thinkingconfig" in b:
-        return NA, "上游为 compat 推导字段；端口在 google JSON 目录以 thinkingLevelMap / compat 静态表达"
-    if "decision and image models in `models.json`" in b:
-        return NA, "端口 ModelCatalog 支持 chat/image/classifier 三类，但无上游 models.json 声明式 type/imageModelOverrides 运行时解析器"
     if pkg in ("ai", "coding-agent", "durable", "tui", "mcp"):
         return NA, f"上游依赖 Node/p4 宿主、TS 运行时或端口未提供的编排结构；{SCOPE}"
     return NA, SCOPE

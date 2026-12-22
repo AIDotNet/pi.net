@@ -352,8 +352,11 @@ public class ModelCatalogTests
             var gemini = All.GetBuiltinModel(provider, "gemini-4-argon");
             Assert.NotNull(gemini);
             Assert.True(gemini.Compat?["supportsStrictMode"]?.GetValue<bool>());
+            // 上游 1.11.0：目录为每个 Gemini/Vertex 模型显式写入 compat 旗标，旧模型为 false。
             var older = All.GetBuiltinModel(provider, "gemini-2.5-flash");
-            Assert.Null(older?.Compat?["supportsStrictMode"]);
+            Assert.False(older?.Compat?["supportsStrictMode"]?.GetValue<bool>());
+            Assert.Equal("budget", older?.Compat?["thinkingConfig"]?.GetValue<string>());
+            Assert.False(older?.Compat?["requiresToolCallId"]?.GetValue<bool>());
         }
     }
 

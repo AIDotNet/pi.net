@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 
 跟随上游 `pi` v1.11.0（`7682aa7ad`，2026-12-21）的 published 变更逐条迁移，
 180 条发布说明逐条处置见 `docs/upstream-1.11.0-delta.md` 与 `docs/v1.11.0-disposition.md`
-（53 已移植 / 127 ➖ 不适用：chord 有意收窄、pi-env 守护进程/CLI、TS TUI 纯性能、
+（61 已移植 / 119 ➖ 不适用：chord 有意收窄、pi-env 守护进程/CLI、TS TUI 纯性能、
 Node/p4 宿主与端口无对应消费方的编排结构）。
 
 - **agent / ai**：`AgentLoopConfig.missingToolError`（含 `Agent` 与 `runToolCall`）；`Models.MergeHeaders`

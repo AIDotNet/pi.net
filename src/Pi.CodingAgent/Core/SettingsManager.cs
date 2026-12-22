@@ -1660,6 +1660,16 @@ public sealed class SettingsManager
 
     public string GetCodeBlockIndent() => AsString(AsObject(Raw("markdown"))?["codeBlockIndent"]) ?? "  ";
 
+    /// <summary>上游 1.11.0：<c>markdown.showLinkUrls</c>，可点击链接也打印目标（默认 false）。</summary>
+    public bool GetShowLinkUrls() => AsBool(AsObject(Raw("markdown"))?["showLinkUrls"], false);
+
+    public void SetShowLinkUrls(bool enabled)
+    {
+        EnsureGlobalObject("markdown")["showLinkUrls"] = enabled;
+        MarkModified("markdown", "showLinkUrls");
+        Save();
+    }
+
     public string GetMermaidRenderingMode()
     {
         var mode = AsString(AsObject(Raw("markdown"))?["mermaid"]);

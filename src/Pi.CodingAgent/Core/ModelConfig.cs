@@ -39,6 +39,9 @@ public sealed record ModelsJsonCost
 /// <summary>A model listed by a provider in <c>models.json</c>. Corresponds to <c>ModelDefinitionSchema</c>.</summary>
 public sealed record ModelsJsonModel
 {
+    /// <summary>模型类别："chat"（缺省）/ "image" / "classifier"（上游 1.11.0）。</summary>
+    public string? Type { get; init; }
+
     public required string Id { get; init; }
 
     public string? Name { get; init; }
@@ -46,6 +49,9 @@ public sealed record ModelsJsonModel
     public string? Api { get; init; }
 
     public string? BaseUrl { get; init; }
+
+    /// <summary>图片模型的输出模态（缺省 ["image"]）。</summary>
+    public IReadOnlyList<string>? Output { get; init; }
 
     public bool? Reasoning { get; init; }
 
@@ -77,6 +83,9 @@ public sealed record ModelsJsonModel
 public sealed record ModelsJsonModelOverride
 {
     public string? Name { get; init; }
+
+    /// <summary>图片模型覆盖的输出模态（上游 1.11.0 <c>imageModelOverrides</c>）。</summary>
+    public IReadOnlyList<string>? Output { get; init; }
 
     public bool? Reasoning { get; init; }
 
@@ -127,6 +136,12 @@ public sealed record ModelsJsonProvider
     public IReadOnlyList<ModelsJsonModel>? Models { get; init; }
 
     public IReadOnlyDictionary<string, ModelsJsonModelOverride>? ModelOverrides { get; init; }
+
+    /// <summary>图片模型的顶层覆盖表（上游 1.11.0 <c>imageModelOverrides</c>），与 <c>modelOverrides</c> 分开。</summary>
+    public IReadOnlyDictionary<string, ModelsJsonModelOverride>? ImageModelOverrides { get; init; }
+
+    /// <summary>分类器模型的顶层覆盖表（上游 1.11.0 <c>classifierModelOverrides</c>）。</summary>
+    public IReadOnlyDictionary<string, ModelsJsonModelOverride>? ClassifierModelOverrides { get; init; }
 }
 
 /// <summary>
@@ -497,14 +512,18 @@ public sealed class ModelConfig
         AuthHeader = ReadBool(value, "authHeader"),
         Models = ReadArray(value, "models", static model => ParseModel(model)),
         ModelOverrides = ReadObject(value, "modelOverrides", static (_, model) => ParseOverride(model)),
+        ImageModelOverrides = ReadObject(value, "imageModelOverrides", static (_, model) => ParseOverride(model)),
+        ClassifierModelOverrides = ReadObject(value, "classifierModelOverrides", static (_, model) => ParseOverride(model)),
     };
 
     private static ModelsJsonModel ParseModel(JsonObject value) => new()
     {
+        Type = ReadString(value, "type"),
         Id = ReadString(value, "id") ?? string.Empty,
         Name = ReadString(value, "name"),
         Api = ReadString(value, "api"),
         BaseUrl = ReadString(value, "baseUrl"),
+        Output = ReadStringArray(value, "output"),
         Reasoning = ReadBool(value, "reasoning"),
         ThinkingLevelMap = value["thinkingLevelMap"] as JsonObject,
         Input = ReadStringArray(value, "input"),
@@ -522,6 +541,7 @@ public sealed class ModelConfig
     private static ModelsJsonModelOverride ParseOverride(JsonObject value) => new()
     {
         Name = ReadString(value, "name"),
+        Output = ReadStringArray(value, "output"),
         Reasoning = ReadBool(value, "reasoning"),
         ThinkingLevelMap = value["thinkingLevelMap"] as JsonObject,
         Input = ReadStringArray(value, "input"),

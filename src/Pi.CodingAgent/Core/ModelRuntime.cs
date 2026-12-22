@@ -230,6 +230,7 @@ public sealed class ModelRuntime : IModelResolverRuntime
     /// <summary>上游 1.11.0 的 <c>lifetime</c>：dispose 后中止目录刷新与认证解析，避免已替换的
     /// 运行时再启动新的 OAuth 刷新（#11692）。</summary>
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationToken _lifetimeToken;
     private volatile bool _disposed;
 
     private int _availabilityRefreshSeq;
@@ -259,6 +260,7 @@ public sealed class ModelRuntime : IModelResolverRuntime
         Pi.Ai.Auth.IAuthContext? authContext = null)
     {
         _credentials = credentials;
+        _lifetimeToken = _lifetime.Token;
         _config = config;
         _modelsPath = modelsPath;
         _modelNetworkEnabled = modelNetworkEnabled;
@@ -1387,7 +1389,7 @@ public sealed class ModelRuntime : IModelResolverRuntime
         var refresh = RefreshAsync(new ModelsRefreshOptions
         {
             AllowNetwork = false,
-            Signal = _lifetime.Token,
+            Signal = _lifetimeToken,
         });
         PendingBackgroundRefresh = refresh.ContinueWith(
             static task => _ = task.Exception,

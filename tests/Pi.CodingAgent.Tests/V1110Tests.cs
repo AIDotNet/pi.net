@@ -73,6 +73,134 @@ public class V1110Tests
         Assert.Equal("Extra-high reasoning", SettingsSelectorStatics.ThinkingDescriptions["xhigh"]);
     }
 
+    private static async Task<Pi.CodingAgent.Core.ModelConfig> LoadConfigAsync(string json)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pi-v1110-models-{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(path, json);
+        try
+        {
+            var config = await Pi.CodingAgent.Core.ModelConfig.LoadAsync(path);
+            Assert.Null(config.Error);
+            return config;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ModelsJson_DeclaresImageAndClassifierModels()
+    {
+        var config = await LoadConfigAsync("""
+        {"providers":{"p":{"apiKey":"k","compat":{"imageInput":"assets","supportsStore":false},"models":[
+          {"type":"image","id":"img-1","api":"pi-image","baseUrl":"https://img.invalid","input":["text"],"output":["text","image"]},
+          {"type":"classifier","id":"cls-1","api":"typesafe-system-one","baseUrl":"https://cls.invalid","contextWindow":32000,"compat":{"sendImageOptInHeader":true}}
+        ]}}}
+        """);
+        var provider = Pi.CodingAgent.Core.ProviderComposer.ComposeModelProvider("p", baseProvider: null, config, null);
+        var all = provider.GetAllModels();
+
+        var image = Assert.Single(all, model => model.Id == "img-1");
+        Assert.Equal(Pi.Ai.Models.ModelType.Image, image.Type);
+        Assert.Equal("pi-image", image.Api);
+        var output = Assert.IsType<JsonArray>(image.Extra?["output"]);
+        Assert.Equal(["text", "image"], output.Select(node => node!.GetValue<string>()));
+
+        var classifier = Assert.Single(all, model => model.Id == "cls-1");
+        Assert.Equal(Pi.Ai.Models.ModelType.Classifier, classifier.Type);
+        Assert.Equal("typesafe-system-one", classifier.Api);
+        Assert.Equal(32000, classifier.ContextWindow);
+        // 分类器只继承 provider 的 System One compat 字段，不透传其它 compat。
+        Assert.Equal("assets", classifier.Compat?["imageInput"]?.GetValue<string>());
+        Assert.True(classifier.Compat?["sendImageOptInHeader"]?.GetValue<bool>());
+        Assert.False(classifier.Compat?.ContainsKey("supportsStore"));
+        Assert.Empty(provider.GetModels());
+    }
+
+    [Fact]
+    public async Task ModelsJson_OverridesApplyByModelType()
+    {
+        var config = await LoadConfigAsync("""
+        {"providers":{"p":{"apiKey":"k","models":[
+          {"id":"chat-1","api":"openai-completions","baseUrl":"https://chat.invalid"},
+          {"type":"image","id":"img-1","api":"pi-image","baseUrl":"https://img.invalid"},
+          {"type":"classifier","id":"cls-1","api":"typesafe-system-one","baseUrl":"https://cls.invalid","contextWindow":1000}
+        ],
+        "modelOverrides":{"img-1":{"name":"WRONG chat override"}},
+        "imageModelOverrides":{"img-1":{"name":"Renamed Image","output":["image"]}},
+        "classifierModelOverrides":{"cls-1":{"name":"Renamed Classifier","contextWindow":32000,"compat":{"imageInput":"images"}}}
+        }}}
+        """);
+        var provider = Pi.CodingAgent.Core.ProviderComposer.ComposeModelProvider("p", baseProvider: null, config, null);
+        var all = provider.GetAllModels();
+
+        // chat 的 modelOverrides 不作用于 image/classifier。
+        var image = Assert.Single(all, model => model.Id == "img-1");
+        Assert.Equal("Renamed Image", image.Name);
+        Assert.Equal(["image"], Assert.IsType<JsonArray>(image.Extra?["output"]).Select(node => node!.GetValue<string>()));
+
+        var classifier = Assert.Single(all, model => model.Id == "cls-1");
+        Assert.Equal("Renamed Classifier", classifier.Name);
+        Assert.Equal(32000, classifier.ContextWindow);
+        Assert.Equal("images", classifier.Compat?["imageInput"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ModelsJson_OverrideHeadersWinOverExtensionModelHeaders()
+    {
+        var config = await LoadConfigAsync("""
+        {"providers":{"p":{"apiKey":"k","modelOverrides":{"m":{"headers":{"X-Test":"override"}}}}}}
+        """);
+        var model = new Pi.Ai.Models.ModelSpec
+        {
+            Id = "m", Name = "m", Api = "ext-api", Provider = "p",
+            BaseUrl = "https://ext.invalid", Type = Pi.Ai.Models.ModelType.Chat,
+        };
+        var extension = new Pi.CodingAgent.Core.ProviderConfigInput
+        {
+            Models =
+            [
+                new Pi.CodingAgent.Core.ProviderChatModelConfig
+                {
+                    Id = "m", Name = "m", Api = "ext-api", BaseUrl = "https://ext.invalid",
+                    Input = [Pi.Ai.Models.ModelInput.Text],
+                    Cost = new Pi.Ai.Models.ModelCostRates(0, 0, 0, 0),
+                    Reasoning = false, ContextWindow = 1000, MaxTokens = 100,
+                    Headers = new Dictionary<string, string> { ["X-Test"] = "extension" },
+                },
+            ],
+        };
+        var resolved = Pi.CodingAgent.Core.ProviderComposer.ResolveCompatibilityRequestConfig(
+            model, config.GetProvider("p"), extension);
+        Assert.Equal("override", resolved.Headers?["X-Test"]);
+    }
+
+    [Fact]
+    public void ResolveLinkUrl_ResolvesExistingFilesAndStripsLineSuffix()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "pi-v1110-link-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var file = Path.Combine(dir, "notes.md");
+            File.WriteAllText(file, "x");
+            var expected = new Uri(Path.GetFullPath(file)).AbsoluteUri;
+
+            Assert.Equal("https://example.com", Pi.CodingAgent.Utils.Paths.ResolveLinkUrl("https://example.com", dir));
+            Assert.Equal(expected, Pi.CodingAgent.Utils.Paths.ResolveLinkUrl("notes.md", dir));
+            Assert.Equal(expected, Pi.CodingAgent.Utils.Paths.ResolveLinkUrl("notes.md:12", dir));
+            Assert.Equal(expected, Pi.CodingAgent.Utils.Paths.ResolveLinkUrl("notes.md:12:3", dir));
+            Assert.Equal(expected, Pi.CodingAgent.Utils.Paths.ResolveLinkUrl("notes.md#L12-L20", dir));
+            Assert.Null(Pi.CodingAgent.Utils.Paths.ResolveLinkUrl("missing.md", dir));
+            Assert.Null(Pi.CodingAgent.Utils.Paths.ResolveLinkUrl(":12", dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private sealed class FakeLoadout(IReadOnlyList<AgentTool> declared, IReadOnlyList<AgentTool> callable) : IToolLoadout
     {
         public IReadOnlyList<AgentTool> Declared { get; } = declared;

@@ -56,6 +56,7 @@ public partial class InteractiveMode
                     AvailableThemes = ThemeRuntime.GetAvailableThemes(),
                     HideThinkingBlock = _hideThinkingBlock,
                     MermaidRenderingMode = SettingsManager.GetMermaidRenderingMode(),
+                    ShowLinkUrls = SettingsManager.GetShowLinkUrls(),
                     ShowCacheMissNotices = SettingsManager.GetShowCacheMissNotices(),
                     CollapseChangelog = SettingsManager.GetCollapseChangelog(),
                     EnableInstallTelemetry = SettingsManager.GetEnableInstallTelemetry(),
@@ -178,6 +179,11 @@ public partial class InteractiveMode
                         SettingsManager.SetMermaidRenderingMode(mode);
                         _chatContainer.Invalidate();
                         _ui.RequestRender();
+                    },
+                    OnShowLinkUrlsChange = show =>
+                    {
+                        SettingsManager.SetShowLinkUrls(show);
+                        RebuildChatFromMessages();
                     },
                     OnShowCacheMissNoticesChange = shown =>
                     {

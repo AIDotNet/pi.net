@@ -74,6 +74,9 @@ public partial class InteractiveMode
             Strikethrough = theme.Strikethrough,
             HighlightCode = theme.HighlightCode,
             CodeBlockIndent = SettingsManager.GetCodeBlockIndent(),
+            // 上游 1.11.0：文件路径链接解析为 file:// URL；同时接入 showLinkUrls 设置。
+            ResolveLink = href => Paths.ResolveLinkUrl(href, SessionManager.GetCwd()),
+            ShowLinkUrls = SettingsManager.GetShowLinkUrls(),
         };
     }
 

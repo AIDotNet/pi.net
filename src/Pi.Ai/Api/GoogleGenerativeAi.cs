@@ -319,7 +319,7 @@ public static class GoogleGenerativeAi
             generationConfig[key] = value?.DeepClone();
         }
 
-        var supportsStrictMode = GoogleShared.SupportsGoogleStrictToolSampling(model.Id);
+        var supportsStrictMode = GoogleShared.SupportsGoogleStrictToolSampling(model);
         var functionCallingMode = currentTools.Count > 0
             ? GoogleShared.ResolveGoogleFunctionCallingMode(currentTools, options?.ToolChoice, supportsStrictMode)
             : null;

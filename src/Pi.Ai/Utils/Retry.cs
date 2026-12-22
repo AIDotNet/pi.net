@@ -165,6 +165,10 @@ public static class Retry
         "timeout",
         "terminated",
 
+        // 上游 1.11.0：Claude 5.6+ 输出无法匹配 strict schema（请求本身有效，重试可成功；
+        // Anthropic 适配器同时会把该会话的 prefer 工具按非 strict 发送）。
+        "schema_enforcement_failed",
+
         // WebSocket 传输可能报 close/error 文案而非 HTTP/fetch 文案。
         "websocket.?closed",
         "websocket.?error",

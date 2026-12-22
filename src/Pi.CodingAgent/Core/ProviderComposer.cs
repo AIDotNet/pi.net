@@ -329,13 +329,151 @@ public static class ProviderComposer
             : result;
     }
 
+    /// <summary>上游 1.11.0 <c>sharedOverride</c>：各类型覆盖共有的 name / input / inputLimits / cost。</summary>
+    private static ModelSpec ApplySharedOverride(ModelSpec model, ModelsJsonModelOverride overrides)
+        => model with
+        {
+            Name = overrides.Name ?? model.Name,
+            Input = overrides.Input ?? model.Input,
+            InputLimits = MergeInputLimits(model.InputLimits, overrides.InputLimits),
+            Cost = overrides.Cost is { } cost
+                ? new ModelCostRates(
+                    cost.Input ?? model.Cost?.Input ?? 0,
+                    cost.Output ?? model.Cost?.Output ?? 0,
+                    cost.CacheRead ?? model.Cost?.CacheRead,
+                    cost.CacheWrite ?? model.Cost?.CacheWrite)
+                : model.Cost,
+        };
+
+    /// <summary>上游 1.11.0 <c>applyImageModelOverride</c>。</summary>
+    private static ModelSpec ApplyImageModelOverride(ModelSpec model, ModelsJsonModelOverride overrides)
+    {
+        var result = ApplySharedOverride(model, overrides);
+        if (overrides.Output is not { } output) return result;
+        var array = new JsonArray();
+        foreach (var modality in output) array.Add(JsonValue.Create(modality));
+        return SetExtraValue(result, "output", array);
+    }
+
+    /// <summary>上游 1.11.0 <c>applyClassifierModelOverride</c>。</summary>
+    private static ModelSpec ApplyClassifierModelOverride(ModelSpec model, ModelsJsonModelOverride overrides)
+        => ApplySharedOverride(model, overrides) with
+        {
+            ContextWindow = overrides.ContextWindow is { } contextWindow ? (long)contextWindow : model.ContextWindow,
+            Compat = overrides.Compat is { } compat ? MergeJsonObjects(model.Compat, compat) : model.Compat,
+        };
+
+    private static ModelType ParseModelType(string? type) => type switch
+    {
+        "image" => ModelType.Image,
+        "classifier" => ModelType.Classifier,
+        _ => ModelType.Chat,
+    };
+
+    /// <summary>upstream 1.11.0 <c>systemOneCompat</c>: 分类器模型只读取 System One 的两个字段。</summary>
+    private static JsonObject? SystemOneCompat(JsonObject? compat)
+    {
+        if (compat is null) return null;
+        var result = new JsonObject();
+        foreach (var key in new[] { "imageInput", "sendImageOptInHeader" })
+        {
+            if (compat.TryGetPropertyValue(key, out var value) && value is not null)
+            {
+                result[key] = value.DeepClone();
+            }
+        }
+        return result.Count > 0 ? result : null;
+    }
+
+    /// <summary>
+    /// 上游 1.11.0 <c>nonChatModelFromJson</c>：按 <c>type</c> 构建 image / classifier 模型。
+    /// api 与 baseUrl 只取自条目、provider 配置或同类型同 id 的被替换模型，绝不复用其他模型的默认值。
+    /// </summary>
+    private static ModelSpec NonChatModelFromJson(
+        string providerId,
+        ModelsJsonModel definition,
+        ModelsJsonProvider providerConfig,
+        IReadOnlyList<ModelSpec> models,
+        ModelType type)
+    {
+        var replaced = models.FirstOrDefault(model => model.Type == type && model.Id == definition.Id);
+        var api = definition.Api ?? replaced?.Api;
+        if (string.IsNullOrEmpty(api))
+        {
+            var typeName = type == ModelType.Image ? "image" : "classifier";
+            throw new InvalidOperationException(
+                $"Provider {providerId}, model {definition.Id}: no \"api\" specified. Set it on the {typeName} model.");
+        }
+
+        var baseUrl = definition.BaseUrl ?? providerConfig.BaseUrl ?? replaced?.BaseUrl;
+        if (string.IsNullOrEmpty(baseUrl))
+        {
+            throw new InvalidOperationException(
+                $"Provider {providerId}, model {definition.Id}: no \"baseUrl\" specified. Set it on the model or the provider.");
+        }
+
+        var model = new ModelSpec
+        {
+            Id = definition.Id,
+            Name = definition.Name ?? definition.Id,
+            Api = api,
+            Provider = providerId,
+            BaseUrl = baseUrl,
+            Type = type,
+            Input = definition.Input ?? [ModelInput.Text],
+            InputLimits = definition.InputLimits,
+            Cost = definition.Cost is { } cost
+                ? new ModelCostRates(cost.Input ?? 0, cost.Output ?? 0, cost.CacheRead, cost.CacheWrite)
+                : new ModelCostRates(0, 0, 0, 0),
+            Headers = null,
+        };
+
+        if (type == ModelType.Image)
+        {
+            var output = new JsonArray();
+            foreach (var modality in definition.Output ?? ["image"])
+            {
+                output.Add(JsonValue.Create(modality));
+            }
+            return SetExtraValue(model, "output", output);
+        }
+
+        // classifier：contextWindow 来自条目，compat 只保留 System One 字段。
+        var providerCompat = SystemOneCompat(providerConfig.Compat);
+        JsonObject? compat = null;
+        if (providerCompat is not null || definition.Compat is not null)
+        {
+            compat = new JsonObject();
+            if (providerCompat is not null)
+            {
+                foreach (var (key, value) in providerCompat) compat[key] = value?.DeepClone();
+            }
+            if (definition.Compat is not null)
+            {
+                foreach (var (key, value) in definition.Compat) compat[key] = value?.DeepClone();
+            }
+        }
+        return model with
+        {
+            ContextWindow = (long)(definition.ContextWindow ?? 0),
+            Compat = compat,
+        };
+    }
+
     /// <summary>把 <c>models.json</c> 的一条模型定义转成 chat 模型。对应 TS <c>modelFromJson</c>。</summary>
     private static ModelSpec ModelFromJson(
         string providerId,
         ModelsJsonModel definition,
         ModelsJsonProvider providerConfig,
+        IReadOnlyList<ModelSpec> models,
         ModelSpec? defaults)
     {
+        var type = ParseModelType(definition.Type);
+        if (type != ModelType.Chat)
+        {
+            return NonChatModelFromJson(providerId, definition, providerConfig, models, type);
+        }
+
         var api = definition.Api ?? providerConfig.Api ?? defaults?.Api;
         if (string.IsNullOrEmpty(api))
         {
@@ -503,7 +641,9 @@ public static class ProviderComposer
                 $"Provider {providerId}: \"baseUrl\" is required when \"oauth\" is set.");
         }
 
-        var hasOverrides = config.ModelOverrides is { Count: > 0 };
+        var hasOverrides = config.ModelOverrides is { Count: > 0 }
+            || config.ImageModelOverrides is { Count: > 0 }
+            || config.ClassifierModelOverrides is { Count: > 0 };
         // TS 的 truthiness：空数组的 length 为 0 视为「未指定」，但空对象 {} 视为「已指定」。
         if ((config.Models is null or { Count: 0 })
             && string.IsNullOrEmpty(config.BaseUrl)
@@ -515,9 +655,11 @@ public static class ProviderComposer
             && config.AuthHeader is null)
         {
             throw new InvalidOperationException(
-                $"Provider {providerId}: must specify \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".");
+                $"Provider {providerId}: must specify \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", \"imageModelOverrides\", \"classifierModelOverrides\", or \"models\".");
         }
 
+        // 上游 1.11.0：分类器只合并 System One 字段，而不是整个 ProviderCompat。
+        var classifierCompat = SystemOneCompat(config.Compat);
         var models = new List<ModelSpec>(baseModels.Count);
         foreach (var model in baseModels)
         {
@@ -526,13 +668,12 @@ public static class ProviderComposer
             {
                 models.Add(model with { BaseUrl = baseUrl, Compat = MergeCompat(model.Compat, config.Compat) });
             }
-            else if (model.Type == ModelType.Classifier && config.Compat is not null)
+            else if (model.Type == ModelType.Classifier && classifierCompat is not null)
             {
-                // 分类器 API 读自己的 compat 字段（例如 System One 服务如何接收图片）。
                 models.Add(model with
                 {
                     BaseUrl = baseUrl,
-                    Compat = MergeJsonObjects(model.Compat, config.Compat),
+                    Compat = MergeJsonObjects(model.Compat, classifierCompat),
                 });
             }
             else
@@ -543,9 +684,13 @@ public static class ProviderComposer
 
         foreach (var definition in config.Models ?? [])
         {
-            var existingIndex = models.FindIndex(model => model.Type == ModelType.Chat && model.Id == definition.Id);
-            var defaults = FindModelDefaults(models, definition.Id, definition.Api ?? config.Api);
-            var model = ModelFromJson(providerId, definition, config, defaults);
+            // 按类型 + id 匹配被替换的定义：chat 与 classifier 同 id 不互相替换。
+            var definitionType = ParseModelType(definition.Type);
+            var existingIndex = models.FindIndex(model => model.Type == definitionType && model.Id == definition.Id);
+            var defaults = definitionType == ModelType.Chat
+                ? FindModelDefaults(models, definition.Id, definition.Api ?? config.Api)
+                : null;
+            var model = ModelFromJson(providerId, definition, config, models, defaults);
             if (existingIndex >= 0) models[existingIndex] = model;
             else models.Add(model);
         }
@@ -862,22 +1007,24 @@ public static class ProviderComposer
         ModelsJsonProvider? config,
         ProviderConfigInput? extension)
     {
-        var chatDefinition = model.Type == ModelType.Chat
-            ? config?.Models?.FirstOrDefault(entry => entry.Id == model.Id)
-            : null;
-        var extensionModel = extension?.Models?.FirstOrDefault(
+        // 上游 1.11.0：定义按类型取最后一个（最后一个定义才是构建出该模型的那个），
+        // 覆盖表按模型类别选择，且覆盖头最后应用、优先于扩展模型的头。
+        var definition = config?.Models?.LastOrDefault(
+            entry => ParseModelType(entry.Type) == model.Type && entry.Id == model.Id);
+        var extensionModel = extension?.Models?.LastOrDefault(
             entry => entry.Type == model.Type && entry.Id == model.Id);
 
-        IReadOnlyDictionary<string, string>? overrideHeaders = null;
-        if (model.Type == ModelType.Chat
-            && config?.ModelOverrides is { } overrides
-            && overrides.TryGetValue(model.Id, out var entry)
-            && entry is not null)
+        IReadOnlyDictionary<string, string>? overrideHeaders = model.Type switch
         {
-            overrideHeaders = entry.Headers;
-        }
+            ModelType.Chat => config?.ModelOverrides,
+            ModelType.Image => config?.ImageModelOverrides,
+            ModelType.Classifier => config?.ClassifierModelOverrides,
+            _ => null,
+        } is { } overrides && overrides.TryGetValue(model.Id, out var entry) && entry is not null
+            ? entry.Headers
+            : null;
 
-        var headers = MergeStringMaps(overrideHeaders, chatDefinition?.Headers, extensionModel?.Headers);
+        var headers = MergeStringMaps(definition?.Headers, extensionModel?.Headers, overrideHeaders);
         return headers.Count > 0 ? headers : null;
     }
 
@@ -1069,14 +1216,28 @@ public static class ProviderComposer
                 models = [.. modifyModels(chat, _extensionOAuthCredential), .. rest];
             }
 
-            if (_config?.ModelOverrides is not { Count: > 0 } overrides) return models;
+            // 上游 1.11.0：按模型类别应用各自的覆盖表（chat / image / classifier）。
+            if (_config is not { } config
+                || (config.ModelOverrides is not { Count: > 0 }
+                    && config.ImageModelOverrides is not { Count: > 0 }
+                    && config.ClassifierModelOverrides is not { Count: > 0 }))
+            {
+                return models;
+            }
 
-            return [.. models.Select(model =>
-                model.Type == ModelType.Chat
-                    && overrides.TryGetValue(model.Id, out var entry)
-                    && entry is not null
-                    ? ApplyModelOverride(model, entry)
-                    : model)];
+            return [.. models.Select(model => model.Type switch
+            {
+                ModelType.Chat when config.ModelOverrides is { } overrides
+                    && overrides.TryGetValue(model.Id, out var entry) && entry is not null
+                    => ApplyModelOverride(model, entry),
+                ModelType.Image when config.ImageModelOverrides is { } overrides
+                    && overrides.TryGetValue(model.Id, out var entry) && entry is not null
+                    => ApplyImageModelOverride(model, entry),
+                ModelType.Classifier when config.ClassifierModelOverrides is { } overrides
+                    && overrides.TryGetValue(model.Id, out var entry) && entry is not null
+                    => ApplyClassifierModelOverride(model, entry),
+                _ => model,
+            })];
         }
 
         public IReadOnlyList<ModelSpec> GetModels()
