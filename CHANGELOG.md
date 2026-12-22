@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
 
 跟随上游 `pi` v1.11.0（`7682aa7ad`，2026-12-21）的 published 变更逐条迁移，
 180 条发布说明逐条处置见 `docs/upstream-1.11.0-delta.md` 与 `docs/v1.11.0-disposition.md`
-（34 已移植 / 146 ➖ 不适用：chord 有意收窄、pi-env 守护进程/CLI、TS TUI 纯性能、
+（53 已移植 / 127 ➖ 不适用：chord 有意收窄、pi-env 守护进程/CLI、TS TUI 纯性能、
 Node/p4 宿主与端口无对应消费方的编排结构）。
 
 - **agent / ai**：`AgentLoopConfig.missingToolError`（含 `Agent` 与 `runToolCall`）；`Models.MergeHeaders`
@@ -26,10 +26,11 @@ Node/p4 宿主与端口无对应消费方的编排结构）。
 - 版本三处（Directory.Build.props / Assets/package.json / CLI `--version`）对齐 `1.11.0`。
 - verified：`dotnet restore Pi.slnx` + `dotnet build Pi.slnx -c Release` 零警告零错误；
   `scripts/gate-tests.sh Release` 在 net8.0/net9.0/net10.0/net11.0 四套目标上 11 个门禁工程全绿；
-  `Pi.Tui.Tests` 24006/24006；`Pi.Env.Tests` 50 通过 3 跳过 2 项本地旧守护进程/文件权限环境限制
-  （`unknown operation pty` 源于 2026-10-20 的本地 `pi-env` 参考守护进程，非本轮回归）；
+  `Pi.Tui.Tests` 24015 通过 1 跳过；`Pi.Env.Tests` 58 通过 3 跳过 1 项负载敏感 flake（单跑通过）；
   `pi --version` = `1.11.0`；Native AOT（net10.0 与 net8.0，win-x64）publish + `verify-aot.sh`
-  52/52 JIT/AOT 对拍全通过。
+  52/52 JIT/AOT 对拍全通过。已合并 `origin/main`（80 文件：TUI 渲染串行化、Google AI Ultra DPoP、
+  YamlDotNet 18.1.2 等），冲突在 `AuthTypes.cs`（保留 Gateway 与 DPoP 字段）与
+  `ModelCatalogTests.cs`（1747+3 / 1614+2）解决。
 
 ## [Unreleased]
 
