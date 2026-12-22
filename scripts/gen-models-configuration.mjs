@@ -23,9 +23,19 @@ const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
 const defs = schema.$defs ?? {};
 const providerSchema = Object.values(schema.properties.providers.patternProperties)[0];
 const modelSchema = providerSchema.properties.models.items;
-const modelOverrideSchema =
-  Object.values(providerSchema.properties.modelOverrides.patternProperties ?? {})[0] ??
-  providerSchema.properties.modelOverrides;
+const modelVariants = modelSchema.anyOf ?? [modelSchema];
+const pickModel = (type) =>
+  modelVariants.find((variant) => variant.properties?.type?.const === type) ?? modelVariants[0];
+const chatModelSchema = pickModel("chat");
+const imageModelSchema = pickModel("image");
+const classifierModelSchema = pickModel("classifier");
+const overrideSchemaOf = (key) => {
+  const field = providerSchema.properties[key];
+  return Object.values(field.patternProperties ?? {})[0] ?? field;
+};
+const modelOverrideSchema = overrideSchemaOf("modelOverrides");
+const imageModelOverrideSchema = overrideSchemaOf("imageModelOverrides");
+const classifierModelOverrideSchema = overrideSchemaOf("classifierModelOverrides");
 const inputLimitsSchema = defs.ModelInputLimits;
 const compatSchema = defs.ProviderCompat;
 
@@ -79,12 +89,16 @@ const table = (objectSchema, { links = {}, expand = new Set() } = {}) => {
     const target = deref(node);
     const link = prefix ? undefined : links[name];
     const isObject = target.type === "object" || target.properties;
-    const isObjectArray = target.type === "array" && deref(target.items).properties;
+    const itemsTarget = target.type === "array" ? deref(target.items) : undefined;
+    const itemsObject = itemsTarget?.properties
+      ? itemsTarget
+      : itemsTarget?.anyOf?.map(deref).find((member) => member.properties);
+    const isObjectArray = Boolean(itemsObject);
     // Upstream renders scalars bare and every composite type in code ticks; links follow the same
     // split (an object link bare, an object[] link in ticks).
     const text = typeText(node);
     const composite =
-      text.includes("[]") || text.startsWith("(") || text.startsWith('"') || text.includes(" \| ");
+      text.includes("[]") || text.startsWith("(") || text.startsWith('"') || text.includes(" \\| ");
     const type = link
       ? isObjectArray
         ? `[\`object[]\`](${link})`
@@ -103,9 +117,8 @@ const table = (objectSchema, { links = {}, expand = new Set() } = {}) => {
         walk(childName, child, field, (target.required ?? []).includes(childName), expand.has(`${field}.${childName}`));
       }
     } else if (isObjectArray) {
-      const items = deref(target.items);
-      for (const [childName, child] of Object.entries(items.properties)) {
-        walk(`${childName}`, child, `${field}[]`, (items.required ?? []).includes(childName),
+      for (const [childName, child] of Object.entries(itemsObject.properties)) {
+        walk(`${childName}`, child, `${field}[]`, (itemsObject.required ?? []).includes(childName),
           expand.has(`${field}[].${childName}`));
       }
     }
@@ -137,27 +150,73 @@ const sections = [
     "Each key under `providers` is a provider ID. A built-in provider ID changes that provider. Any other ID adds a provider, which needs `baseUrl` and an `api` at provider or model level.",
     "",
     table(providerSchema, {
-      links: { models: "#models", modelOverrides: "#model-overrides", compat: "#compatibility" },
+      links: {
+        models: "#models",
+        modelOverrides: "#model-overrides",
+        imageModelOverrides: "#image-model-overrides",
+        classifierModelOverrides: "#classifier-model-overrides",
+        compat: "#compatibility",
+      },
     }),
   ],
   [
     "## Models",
     "",
-    "Each `models` entry adds a model to the provider. An entry whose `id` matches an existing model replaces it.",
+    'Each `models` entry adds a model to the provider. `type` says what the model is for: `"chat"` (the default) for conversations, `"image"` for image generation, `"classifier"` for decision models. An entry whose `type` and `id` match an existing model replaces it; a chat model and a decision model may share an `id`.',
     "",
-    table(modelSchema, {
+    "The provider `api` applies to chat models. Image and decision models set `api` themselves, unless they replace the provider's model of the same type and `id`, whose `api` they keep. A built-in API of another model type is rejected.",
+    "",
+    "### Chat models",
+    "",
+    table(chatModelSchema, {
       links: { inputLimits: "#input-limits", compat: "#compatibility" },
       expand: new Set(["cost", "cost.tiers"]),
     }),
   ],
   [
+    "### Image models",
+    "",
+    table(imageModelSchema, {
+      links: { inputLimits: "#input-limits" },
+      expand: new Set(["cost", "cost.tiers"]),
+    }),
+  ],
+  [
+    "### Classifier models",
+    "",
+    table(classifierModelSchema, {
+      links: { inputLimits: "#input-limits" },
+      expand: new Set(["cost", "cost.tiers", "compat"]),
+    }),
+  ],
+  [
     "## Model overrides",
     "",
-    "Each `modelOverrides` key is the ID of a built-in or extension model. Unknown IDs are ignored. Object fields, such as `cost`, merge with the model's value field by field; other fields replace it.",
+    "Each `modelOverrides` key is the ID of a built-in or extension chat model. Unknown IDs are ignored. Object fields, such as `cost`, merge with the model's value field by field; other fields replace it. `imageModelOverrides` and `classifierModelOverrides` do the same for image and decision models, so a chat model and an image model with the same ID can each be changed.",
     "",
     table(modelOverrideSchema, {
       links: { inputLimits: "#input-limits", compat: "#compatibility" },
       expand: new Set(["cost", "cost.tiers"]),
+    }),
+  ],
+  [
+    "### Image model overrides",
+    "",
+    "Each `imageModelOverrides` key is the ID of an image model.",
+    "",
+    table(imageModelOverrideSchema, {
+      links: { inputLimits: "#input-limits" },
+      expand: new Set(["cost", "cost.tiers"]),
+    }),
+  ],
+  [
+    "### Classifier model overrides",
+    "",
+    "Each `classifierModelOverrides` key is the ID of a decision model.",
+    "",
+    table(classifierModelOverrideSchema, {
+      links: { inputLimits: "#input-limits" },
+      expand: new Set(["cost", "cost.tiers", "compat"]),
     }),
   ],
   [
