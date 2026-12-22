@@ -45,10 +45,15 @@ public class SshTests
                 "-o", "RemoteCommand=none",
                 "-o", "PermitLocalCommand=no",
                 "-o", "SendEnv=-*",
+                "-o", "ConnectTimeout=15",
                 "-o", "ServerAliveInterval=15",
                 "-o", "StrictHostKeyChecking=yes",
                 "-o", $"UserKnownHostsFile=\"{knownHosts}\"",
                 "-o", "GlobalKnownHostsFile=none",
+                "-o", "IgnoreUnknown=KnownHostsCommand",
+                "-o", "KnownHostsCommand=none",
+                "-o", "VerifyHostKeyDNS=no",
+                "-o", "UpdateHostKeys=no",
                 "-o", "HashKnownHosts=no",
                 "-o", $"HostKeyAlias={Alias}",
                 "--", "gpu-box",
@@ -214,8 +219,71 @@ public class SshTests
         });
         Assert.Contains("PreferredAuthentications=publickey", args);
         Assert.Contains("GSSAPIAuthentication=no", args);
+        Assert.Contains("HostbasedAuthentication=no", args);
+        Assert.Contains("PKCS11Provider=none", args);
+        Assert.Contains("AddKeysToAgent=no", args);
         Assert.Contains(args, argument => argument.StartsWith("ControlPath=", StringComparison.Ordinal)
             && !argument.Contains("none", StringComparison.Ordinal));
         Assert.DoesNotContain("ControlPath=none", args);
+    }
+
+    [Fact]
+    public void HomeOf_RejectsRelativePathsAndControlCharacters()
+    {
+        using var directory = new TempDir();
+        var target = Target(directory);
+
+        Assert.Equal("/home/me", Ssh.HomeOf(target, new Ssh.Probe("Linux", "x86_64", "-", "/home/me", "-", "-"), false));
+        Assert.Equal(@"C:\Users\me", Ssh.HomeOf(target, new Ssh.Probe("Windows", "X64", "-", @"C:\Users\me", "-", "-"), true));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            Ssh.HomeOf(target, new Ssh.Probe("Linux", "x86_64", "-", "relative/home", "-", "-"), false));
+        Assert.Throws<InvalidOperationException>(() =>
+            Ssh.HomeOf(target, new Ssh.Probe("Linux", "x86_64", "-", "/home/me\nboom", "-", "-"), false));
+        Assert.Throws<InvalidOperationException>(() =>
+            Ssh.HomeOf(target, new Ssh.Probe("Windows", "X64", "-", "Users\\me", "-", "-"), true));
+    }
+
+    [Fact]
+    public void DataHomeOf_RejectsRelativeOrCmdSpecialPaths()
+    {
+        Assert.Equal(@"D:\LocalData", Ssh.DataHomeOf(new Ssh.Probe("Windows", "X64", "-", @"C:\Users\me", "-", "-", @"D:\LocalData")));
+        Assert.Null(Ssh.DataHomeOf(new Ssh.Probe("Windows", "X64", "-", @"C:\Users\me", "-", "-", "-")));
+        Assert.Null(Ssh.DataHomeOf(new Ssh.Probe("Windows", "X64", "-", @"C:\Users\me", "-", "-", "relative\\path")));
+        Assert.Null(Ssh.DataHomeOf(new Ssh.Probe("Windows", "X64", "-", @"C:\Users\me", "-", "-", @"C:\bad&calc\Local")));
+        Assert.Null(Ssh.DataHomeOf(new Ssh.Probe("Windows", "X64", "-", @"C:\Users\me", "-", "-", @"C:\bad%OS%\Local")));
+    }
+
+    [Fact]
+    public void LaunchCommand_RejectsCmdExeMetacharacters()
+    {
+        var cmdRemote = new RemotePlatform { Platform = "windows", Arch = "x64", Home = @"C:\Users\me", Shell = "cmd" };
+        Assert.Equal(@"C:\Pi\Tools\pi-env.exe", Ssh.LaunchCommand(cmdRemote, @"C:\Pi\Tools\pi-env.exe", false));
+        Assert.Equal("\"C:\\My Tools\\pi-env.exe\"", Ssh.LaunchCommand(cmdRemote, @"C:\My Tools\pi-env.exe", false));
+
+        foreach (var bad in new[] { @"C:\a&b\pi-env.exe", @"C:\a|b\pi-env.exe", @"C:\a%OS%\pi-env.exe", @"C:\a!b!\pi-env.exe", @"C:\a^b\pi-env.exe", "C:\\a\"b\\pi-env.exe" })
+        {
+            Assert.Throws<InvalidOperationException>(() => Ssh.LaunchCommand(cmdRemote, bad, false));
+        }
+
+        var psRemote = cmdRemote with { Shell = "powershell" };
+        Assert.Equal(@"& 'C:\a&b\pi-env.exe'", Ssh.LaunchCommand(psRemote, @"C:\a&b\pi-env.exe", false));
+    }
+
+    [Fact]
+    public void DaemonPath_UsesPlatformToolsDirectory()
+    {
+        var sha = new string('a', 64);
+        var shortSha = sha[..32];
+
+        Assert.Equal(
+            $"/Users/me/Library/Application Support/Pi/Tools/pi-env-{shortSha}",
+            Ssh.DaemonPath(new RemotePlatform { Platform = "darwin", Arch = "arm64", Home = "/Users/me" }, sha));
+        Assert.Equal(
+            $"/home/me/.local/share/pi/tools/pi-env-{shortSha}",
+            Ssh.DaemonPath(new RemotePlatform { Platform = "linux", Arch = "x64", Home = "/home/me" }, sha));
+        Assert.Equal(
+            $@"D:\Data\Pi\Tools\pi-env-{shortSha}.exe",
+            Ssh.DaemonPath(new RemotePlatform { Platform = "windows", Arch = "x64", Home = @"C:\Users\me", DataHome = @"D:\Data" }, sha));
     }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.10.0] - 2026-12-21
+
+Aligned with upstream `pi` v1.10.0 (`23b38e60d`). Full migration and verification details are in
+the repository-root `CHANGELOG.md` and `docs/v1.10.0-disposition.md`.
+
+- Added `google-interactions` API, error classifier, and `GoogleAiUltraOAuth` (DPoP RFC 9449).
+- Fired `OnResponse` inside retry loops before status checks across all provider APIs.
+- Fixed Unix/macOS cross-platform bugs (`FileStat`, `PosixStat`, `SnapshotFileWatcher` synchronous flush race, `LocalExecutionEnv.RenameFileAsync` directory moves, `OAuthCallbackServer`, `CallbackServer`, `Terminal` `CGEventSourceFlagsState`, `RemoteEnv`, `Bundle`).
+- Hardened `Pi.Env` (`Paths.cs`, `Ssh.cs` `DataHome`/`CmdSpecial`/`CancellationToken`).
+- Ported `Pi.Tui` v1.10.0 rendering optimizations (`UnicodeWidth`, `TuiMainScreen`, `MarkedLatexExtensions`, `Markdown.LexReusingInline`), `Autocomplete.cs` `fd --`, `#13027` (`FileMutationQueue`, `ExtensionLoader`), schemas (`settings`/`models`/`mcp`), and retired `radius.json` `chat:balanced`.
+
 ## [1.9.0] - 2026-12-11
 
 Aligned with upstream `pi` v1.9.0. Full migration and verification details are in

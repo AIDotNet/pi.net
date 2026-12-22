@@ -937,6 +937,7 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
 
         if (query.Length > 0)
         {
+            args.Add("--");
             args.Add(BuildFdPathQuery(query));
         }
 

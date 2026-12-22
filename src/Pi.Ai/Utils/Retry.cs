@@ -88,6 +88,11 @@ public static class Retry
         // 数小时后才重置，不是瞬时限流（上游 #11537）。只匹配 JSON 的 code 字段，
         // 避免请求 id 或字节数里的 1308 误命中。
         "\"code\"\\s*:\\s*\"?1308(?![0-9])",
+
+        // Google AI Ultra 套餐：共享月度配额耗尽，或模型不在套餐内（limit=0 的 429）。
+        "reached (?:your monthly|today's) .*?(?:allowance|limit)",
+        "Monthly Google AI Ultra allowance reached",
+        "is not available on the Google AI Ultra plan",
     ]);
 
     /// <summary>

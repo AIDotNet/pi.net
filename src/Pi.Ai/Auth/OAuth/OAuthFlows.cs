@@ -44,4 +44,8 @@ public static class OAuthFlows
     /// <summary>对应 TS <c>loadRadiusOAuth</c>（网关为配置值，每次新建）。</summary>
     public static IOAuthAuth LoadRadius(RadiusOAuth.Options options, HttpClient? httpClient = null)
         => new RadiusOAuth(options, httpClient);
+
+    /// <summary>对应 TS <c>loadGoogleAiUltraOAuth</c>（应用注册 OAuth client，每次新建）。</summary>
+    public static IOAuthAuth LoadGoogleAiUltra(Providers.GoogleAiUltra.Client client, HttpClient? httpClient = null)
+        => new GoogleAiUltraOAuth(client, httpClient);
 }

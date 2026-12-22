@@ -52,6 +52,8 @@ public static class MarkedLatexExtensions
     // The JS whitespace set (see T15); spelled out because .NET's \s differs.
     private const string JsWsChars = @"\t\n\v\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF";
 
+    private static readonly Regex BlankLineRegex = new(@"\n[ \t]*\n");
+
     private static readonly Regex BlockStartRegex = new(@"(?:^|\n) {0,3}(?:\$\$|\\\[)");
 
     private static readonly Regex BlockDollarRegex = new(@"^ {0,3}\$\$[ \t]*(?:\n)?([\s\S]*?)\$\$[ \t]*(?:\n|\z)");
@@ -86,7 +88,10 @@ public static class MarkedLatexExtensions
 
     private static int? LatexBlockStart(MarkedLexer lexer, string source)
     {
-        var match = BlockStartRegex.Match(source);
+        // A paragraph ends at a blank line, so searching only up to the first blank line keeps lexing linear.
+        var blankLine = BlankLineRegex.Match(source);
+        var search = blankLine.Success ? source[..blankLine.Index] : source;
+        var match = BlockStartRegex.Match(search);
         return match.Success ? match.Index + (match.Value.StartsWith('\n') ? 1 : 0) : null;
     }
 

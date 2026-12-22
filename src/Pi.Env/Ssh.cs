@@ -18,6 +18,12 @@ public sealed record RemotePlatform
     /// <summary>远端 home 目录，按远端自己的写法。</summary>
     public required string Home { get; init; }
 
+    /// <summary>
+    /// Windows：远端 <c>LOCALAPPDATA</c>（仅当为绝对路径且不含 <c>cmd.exe</c> 解释的特殊字符时填充）。
+    /// 对应 TS <c>RemotePlatform.dataHome</c>；其余系统保持为 <c>null</c>。
+    /// </summary>
+    public string? DataHome { get; init; }
+
     /// <summary>Windows：<c>sshd</c> 运行命令所用的 shell（<c>DefaultShell</c>）。</summary>
     public string? Shell { get; init; }
 
@@ -126,7 +132,7 @@ public static class Ssh
 
     private static readonly string WindowsProbe = PowerShell(
         "'PI-ENV-PROBE'; 'Windows'; [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString(); " +
-        "'-'; $HOME; '-'; '-'");
+        "'-'; $HOME; '-'; '-'; if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { '-' }");
 
     private const string PosixHash =
         "hash() { if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\" | cut -d' ' -f1; " +
@@ -139,6 +145,12 @@ public static class Ssh
         RegexOptions.CultureInvariant);
 
     private static readonly Regex HostKeyKey = new("^[A-Za-z0-9+/]+={0,2}$", RegexOptions.CultureInvariant);
+
+    /// <summary>任何远端路径都不得包含控制字符（会破坏探测输出行与 shell 命令）。</summary>
+    private static readonly Regex ControlChars = new(@"[\x00-\x1f\x7f]", RegexOptions.CultureInvariant);
+
+    /// <summary><c>cmd.exe</c> 即使在带引号的程序路径里也会解释或无法转义的字符。</summary>
+    private static readonly Regex CmdSpecial = new(@"[&<>()@^|%!\""\x00-\x1f\x7f]", RegexOptions.CultureInvariant);
 
     /// <summary>正在被修改的 known-hosts 文件，使同一文件的修改逐个进行。</summary>
     private static readonly Dictionary<string, Task> KnownHostsChanges = new(StringComparer.Ordinal);
@@ -187,10 +199,15 @@ public static class Ssh
         Option("RemoteCommand=none");
         Option("PermitLocalCommand=no");
         Option("SendEnv=-*");
+        Option("ConnectTimeout=15");
         Option("ServerAliveInterval=15");
         Option($"StrictHostKeyChecking={(strictHostKeys ? "yes" : "accept-new")}");
         Option($"UserKnownHostsFile={ConfigPath("known hosts file", knownHostsFile ?? target.KnownHostsFile)}");
         Option("GlobalKnownHostsFile=none");
+        Option("IgnoreUnknown=KnownHostsCommand");
+        Option("KnownHostsCommand=none");
+        Option("VerifyHostKeyDNS=no");
+        Option("UpdateHostKeys=no");
         Option("HashKnownHosts=no");
         Option($"HostKeyAlias={target.HostKeyAlias}");
         if (target.User is { } login)
@@ -212,14 +229,13 @@ public static class Ssh
         }
         if (target.IdentityAgent is { } identityAgent)
         {
-            // 有 identityAgent 时只走公钥认证，不尝试 GSSAPI/hostbased/PKCS11/keyboard 等。
+            // 有 identityAgent 时只走公钥认证，不尝试 GSSAPI/hostbased/PKCS11/keyboard，也不把密钥加入 agent。
             Option($"IdentityAgent={ConfigPath("identity agent", identityAgent)}");
-            Option("IdentitiesOnly=yes");
-            Option("PubkeyAuthentication=yes");
             Option("PreferredAuthentications=publickey");
             Option("GSSAPIAuthentication=no");
             Option("HostbasedAuthentication=no");
-            Option("KbdInteractiveAuthentication=no");
+            Option("PKCS11Provider=none");
+            Option("AddKeysToAgent=no");
         }
 
         arguments.Add("--");
@@ -316,37 +332,52 @@ public static class Ssh
             existing => existing.Where(line => SplitFields(line).FirstOrDefault() != target.HostKeyAlias).ToList());
 
     /// <summary>目标运行哪种系统：经登录 shell 的 <c>uname</c>，或 Windows 上的 PowerShell。</summary>
-    public static async Task<RemotePlatform> DetectPlatformAsync(SshTarget target)
+    public static async Task<RemotePlatform> DetectPlatformAsync(
+        SshTarget target,
+        CancellationToken cancellationToken = default)
     {
         Probe probe;
         try
         {
-            probe = ParseProbe(target, await RunSshAsync(target, PosixProbe).ConfigureAwait(false));
+            probe = ParseProbe(target, await RunSshAsync(target, PosixProbe, cancellationToken: cancellationToken).ConfigureAwait(false));
         }
         catch (Exception error) when (error is not HostKeyUnknownError and not HostKeyChangedError)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // 远端 shell 是 cmd.exe 或 PowerShell：没有 sh，或 sh 把探测里的引号解错了。
-            probe = ParseProbe(target, await RunSshAsync(target, WindowsProbe).ConfigureAwait(false));
+            probe = ParseProbe(target, await RunSshAsync(target, WindowsProbe, cancellationToken: cancellationToken).ConfigureAwait(false));
         }
 
         // Git Bash 作为 Windows 的默认 SSH shell：向 PowerShell 询问 Windows 自己的架构与 home 写法。
         if (Regex.IsMatch(probe.System, "^(MINGW|MSYS|CYGWIN)", RegexOptions.CultureInvariant))
         {
-            probe = ParseProbe(target, await RunSshAsync(target, WindowsProbe).ConfigureAwait(false));
+            probe = ParseProbe(target, await RunSshAsync(target, WindowsProbe, cancellationToken: cancellationToken).ConfigureAwait(false));
         }
 
         var arch = NormalizeArch(probe.Machine);
-        var (system, os, home) = (probe.System, probe.Os, probe.Home);
+        var (system, os) = (probe.System, probe.Os);
         if (system == "Windows")
         {
+            var home = HomeOf(target, probe, isWindows: true);
             // cmd.exe 会展开 %OS%；PowerShell 原样打印。
-            var shell = (await RunSshAsync(target, "echo %OS%").ConfigureAwait(false)).Contains("Windows_NT", StringComparison.Ordinal)
+            var shell = (await RunSshAsync(target, "echo %OS%", cancellationToken: cancellationToken).ConfigureAwait(false))
+                .Contains("Windows_NT", StringComparison.Ordinal)
                 ? "cmd"
                 : "powershell";
-            return new RemotePlatform { Platform = "windows", Arch = arch, Home = home, Shell = shell };
+            return new RemotePlatform
+            {
+                Platform = "windows",
+                Arch = arch,
+                Home = home,
+                DataHome = DataHomeOf(probe),
+                Shell = shell,
+            };
         }
 
-        if (system == "Darwin") return new RemotePlatform { Platform = "darwin", Arch = arch, Home = home };
+        if (system == "Darwin")
+        {
+            return new RemotePlatform { Platform = "darwin", Arch = arch, Home = HomeOf(target, probe, isWindows: false) };
+        }
         if (system == "Linux")
         {
             var android = os == "Android";
@@ -354,7 +385,7 @@ public static class Ssh
             {
                 Platform = android ? "android" : "linux",
                 Arch = arch,
-                Home = home,
+                Home = HomeOf(target, probe, isWindows: false),
                 Warnings = android ? TermuxWarnings(probe) : [],
             };
         }
@@ -380,7 +411,11 @@ public static class Ssh
     /// 确保守护进程已在该远端机器上，运行前先按其 SHA-256 校验，并清掉其它内容的守护进程。上传先写临时文件，
     /// 只有哈希相符才改名就位。返回二进制在远端的路径。
     /// </summary>
-    public static async Task<string> DeployDaemonAsync(SshTarget target, RemotePlatform remote, string? binary = null)
+    public static async Task<string> DeployDaemonAsync(
+        SshTarget target,
+        RemotePlatform remote,
+        string? binary = null,
+        CancellationToken cancellationToken = default)
     {
         binary ??= PackagedDaemon(remote);
         if (!File.Exists(binary))
@@ -388,10 +423,10 @@ public static class Ssh
             throw new InvalidOperationException($"No pi-env daemon for {remote.Platform}-{remote.Arch} at {binary}");
         }
 
-        var bytes = await File.ReadAllBytesAsync(binary).ConfigureAwait(false);
+        var bytes = await File.ReadAllBytesAsync(binary, cancellationToken).ConfigureAwait(false);
         var sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         var file = DaemonPath(remote, sha256);
-        var state = await CheckDaemonAsync(target, remote, file, sha256).ConfigureAwait(false);
+        var state = await CheckDaemonAsync(target, remote, file, sha256, cancellationToken).ConfigureAwait(false);
         if (state == "present") return file;
         if (state == "nohash")
         {
@@ -426,7 +461,8 @@ public static class Ssh
                 target,
                 upload,
                 Encoding.UTF8.GetBytes(lines + "PI-ENV-END\n"),
-                timeoutMs: UploadTimeoutMs).ConfigureAwait(false);
+                timeoutMs: UploadTimeoutMs,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
             return file;
         }
 
@@ -451,7 +487,8 @@ public static class Ssh
             target,
             $"sh -c {QuotePosix(script)}",
             bytes,
-            timeoutMs: UploadTimeoutMs).ConfigureAwait(false);
+            timeoutMs: UploadTimeoutMs,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         return file;
     }
 
@@ -471,10 +508,12 @@ public static class Ssh
     /// <see cref="SshConnection"/> 相同。失败在此处拒绝：主机密钥必须已信任（<see cref="ScanHostKeyAsync"/>、
     /// <see cref="AcceptHostKeyAsync"/>），否则以 <see cref="HostKeyUnknownError"/> 拒绝。
     /// </summary>
-    public static async Task<(Connection Connection, RemotePlatform Remote)> ConnectSshAsync(SshConnectOptions options)
+    public static async Task<(Connection Connection, RemotePlatform Remote)> ConnectSshAsync(
+        SshConnectOptions options,
+        CancellationToken cancellationToken = default)
     {
-        var remote = await DetectPlatformAsync(options).ConfigureAwait(false);
-        var verified = await DeployDaemonAsync(options, remote, options.Binary).ConfigureAwait(false);
+        var remote = await DetectPlatformAsync(options, cancellationToken).ConfigureAwait(false);
+        var verified = await DeployDaemonAsync(options, remote, options.Binary, cancellationToken).ConfigureAwait(false);
         foreach (var warning in remote.Warnings) options.OnLog?.Invoke(warning + "\n");
         return (SshConnectionFor(options, new SshState { Remote = remote, Verified = verified }), remote);
     }
@@ -509,15 +548,25 @@ public static class Ssh
         string command,
         byte[]? stdin = null,
         IReadOnlyList<string>? args = null,
-        int? timeoutMs = null)
+        int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            throw new SshError($"ssh {target.Host} was stopped", null, "");
+        }
         var arguments = new List<string>(args ?? SshArguments(target)) { command };
-        var (exitCode, output, diagnostics, timedOut) = await RunProcessAsync(
+        var (exitCode, output, diagnostics, timedOut, cancelled) = await RunProcessAsync(
             target.Ssh ?? "ssh",
             arguments,
             stdin,
-            timeoutMs ?? SshTimeoutMs).ConfigureAwait(false);
+            timeoutMs ?? SshTimeoutMs,
+            cancellationToken).ConfigureAwait(false);
 
+        if (cancelled)
+        {
+            throw new SshError($"ssh {target.Host} was stopped", null, diagnostics);
+        }
         if (timedOut)
         {
             var limit = timeoutMs ?? SshTimeoutMs;
@@ -544,15 +593,16 @@ public static class Ssh
     /// <summary>运行一个本地程序并返回 stdout；只在其无法启动时抛错（与 <c>ssh-keygen -lf</c> 的用法一致）。</summary>
     private static async Task<string> RunProgramAsync(string program, IReadOnlyList<string> arguments)
     {
-        var (_, output, _, _) = await RunProcessAsync(program, arguments, null, SshTimeoutMs).ConfigureAwait(false);
+        var (_, output, _, _, _) = await RunProcessAsync(program, arguments, null, SshTimeoutMs, default).ConfigureAwait(false);
         return output;
     }
 
-    private static async Task<(int ExitCode, string Output, string Diagnostics, bool TimedOut)> RunProcessAsync(
+    private static async Task<(int ExitCode, string Output, string Diagnostics, bool TimedOut, bool Cancelled)> RunProcessAsync(
         string program,
         IReadOnlyList<string> arguments,
         byte[]? stdin,
-        int timeoutMs)
+        int timeoutMs,
+        CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo(program)
         {
@@ -594,12 +644,14 @@ public static class Ssh
             }
 
             using var timeout = new CancellationTokenSource(timeoutMs);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
             try
             {
-                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
+                var wasCancelled = cancellationToken.IsCancellationRequested;
                 try
                 {
                     process.Kill();
@@ -609,12 +661,20 @@ public static class Ssh
                     // 已退出。
                 }
 
+                try
+                {
+                    await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
                 var stalledDiagnostics = await SafeResult(diagnostics).ConfigureAwait(false);
-                return (0, "", stalledDiagnostics, true);
+                return (0, "", stalledDiagnostics, !wasCancelled, wasCancelled);
             }
 
             return (process.ExitCode, await SafeResult(output).ConfigureAwait(false),
-                await SafeResult(diagnostics).ConfigureAwait(false), false);
+                await SafeResult(diagnostics).ConfigureAwait(false), false, false);
         }
     }
 
@@ -734,16 +794,49 @@ public static class Ssh
         };
     }
 
-    private sealed record Probe(string System, string Machine, string Os, string Home, string TmpDir, string Preload);
+    internal sealed record Probe(
+        string System,
+        string Machine,
+        string Os,
+        string Home,
+        string TmpDir,
+        string Preload,
+        string DataHome = "-");
 
-    private static Probe ParseProbe(SshTarget target, string output)
+    internal static Probe ParseProbe(SshTarget target, string output)
     {
         // 登录 shell 可能先打印横幅。
         var lines = output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
         var start = Array.IndexOf(lines, "PI-ENV-PROBE");
         if (start == -1) throw new InvalidOperationException($"Unexpected answer from {target.Host}: {output.Trim()}");
         string At(int offset) => start + offset < lines.Length ? lines[start + offset] : "";
-        return new Probe(At(1), At(2), At(3), At(4), At(5) is { Length: > 0 } tmp ? tmp : "-", At(6) is { Length: > 0 } preload ? preload : "-");
+        return new Probe(
+            At(1),
+            At(2),
+            At(3),
+            At(4),
+            At(5) is { Length: > 0 } tmp ? tmp : "-",
+            At(6) is { Length: > 0 } preload ? preload : "-",
+            At(7) is { Length: > 0 } dataHome ? dataHome : "-");
+    }
+
+    internal static string HomeOf(SshTarget target, Probe probe, bool isWindows)
+    {
+        var home = probe.Home;
+        var isAbsolute = isWindows ? PiEnvPaths.IsWindowsAbsolute(home) : PiEnvPaths.IsPosixAbsolute(home);
+        if (!isAbsolute || ControlChars.IsMatch(home))
+        {
+            throw new InvalidOperationException($"{target.Host} reported no usable home directory: {Quote(home)}");
+        }
+        return home;
+    }
+
+    internal static string? DataHomeOf(Probe probe)
+    {
+        var dataHome = probe.DataHome;
+        return dataHome != "-" && PiEnvPaths.IsWindowsAbsolute(dataHome) && !CmdSpecial.IsMatch(dataHome)
+            ? dataHome
+            : null;
     }
 
     /// <summary>Termux 只在自己的 <c>TMPDIR</c> 与 <c>termux-exec</c> 下工作，后者让 <c>#!/usr/bin/env</c> shebang 生效。</summary>
@@ -760,43 +853,55 @@ public static class Ssh
         return warnings;
     }
 
-    /// <summary>某内容的守护进程在远端的位置：以 SHA-256 命名，版本之间永不冲突。</summary>
-    private static string DaemonPath(RemotePlatform remote, string sha256)
+    /// <summary>某内容的守护进程在远端 Tools 目录（<see cref="PiEnvPaths.RemoteToolsDir"/>）的位置：以 SHA-256 命名。</summary>
+    internal static string DaemonPath(RemotePlatform remote, string sha256)
     {
         var name = $"pi-env-{sha256[..32]}";
-        return remote.Platform == "windows"
-            ? $"{remote.Home}\\.pi\\mobile\\tools\\{name}.exe"
-            : $"{remote.Home}/.pi/mobile/tools/{name}";
+        var isWindows = remote.Platform == "windows";
+        return PiEnvPaths.JoinForPlatform(
+            isWindows,
+            PiEnvPaths.RemoteToolsDir(remote),
+            isWindows ? $"{name}.exe" : name);
     }
 
     /// <summary>远端文件是否已是该内容：<c>present</c>、<c>missing</c>，或（POSIX 无哈希工具时）<c>nohash</c>。</summary>
-    private static async Task<string> CheckDaemonAsync(SshTarget target, RemotePlatform remote, string file, string sha256)
+    private static async Task<string> CheckDaemonAsync(
+        SshTarget target,
+        RemotePlatform remote,
+        string file,
+        string sha256,
+        CancellationToken cancellationToken)
     {
         if (remote.Platform == "windows")
         {
             var check = PowerShell(
                 $"$f = {QuotePowerShell(file)}; if ((Test-Path -LiteralPath $f) -and " +
                 $"((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower() -eq '{sha256}')) {{ 'present' }} else {{ 'missing' }}");
-            var answer = (await RunSshAsync(target, check).ConfigureAwait(false)).Trim();
+            var answer = (await RunSshAsync(target, check, cancellationToken: cancellationToken).ConfigureAwait(false)).Trim();
             return answer.EndsWith("present", StringComparison.Ordinal) ? "present" : "missing";
         }
 
         var script =
             $"{PosixHash}; f={QuotePosix(file)}; if [ -f \"$f\" ] && [ \"$(hash \"$f\")\" = {sha256} ]; then echo present; " +
             "elif [ \"$(hash /dev/null)\" = none ]; then echo nohash; else echo missing; fi";
-        var lines = (await RunSshAsync(target, $"sh -c {QuotePosix(script)}").ConfigureAwait(false))
+        var lines = (await RunSshAsync(target, $"sh -c {QuotePosix(script)}", cancellationToken: cancellationToken).ConfigureAwait(false))
             .Trim()
             .Split('\n');
         return lines.Length == 0 ? "missing" : lines[^1];
     }
 
     /// <summary>启动 <paramref name="file"/> 处守护进程的远端命令，位于 <c>serve</c> 参数之前。</summary>
-    private static string LaunchCommand(RemotePlatform remote, string file, bool loginShell)
+    internal static string LaunchCommand(RemotePlatform remote, string file, bool loginShell)
     {
         if (remote.Platform == "windows")
         {
             // PowerShell 只有用调用运算符才能运行带引号的路径；cmd.exe 对程序保留一对引号。
             if (remote.Shell == "powershell") return $"& {QuotePowerShell(file)}";
+            if (CmdSpecial.IsMatch(file))
+            {
+                throw new InvalidOperationException(
+                    $"cmd.exe cannot start pi-env at {Quote(file)}: the path has characters it interprets");
+            }
             return file.Contains(' ', StringComparison.Ordinal) ? $"\"{file}\"" : file;
         }
 

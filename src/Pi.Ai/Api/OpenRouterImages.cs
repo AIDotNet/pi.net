@@ -127,19 +127,8 @@ public static class OpenRouterImages
                 options?.Headers);
 
             var client = httpClient ?? OAuthHttp.Shared;
-            var response = await SendWithRetryAsync(client, model.BaseUrl, payload, headers,
+            var response = await SendWithRetryAsync(client, model, payload, headers,
                 options, cancellationToken).ConfigureAwait(false);
-
-            if (options?.OnResponse is { } onResponse)
-            {
-                var responseHeaders = response.Headers.ToDictionary(
-                    kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase);
-                await onResponse(new ProviderResponse
-                {
-                    Status = (int)response.StatusCode,
-                    Headers = responseHeaders,
-                }, model).ConfigureAwait(false);
-            }
 
             var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false))
                 as JsonObject ?? throw new InvalidOperationException("OpenRouter images returned invalid JSON");
@@ -202,7 +191,7 @@ public static class OpenRouterImages
     }
 
     private static async Task<HttpResponseMessage> SendWithRetryAsync(
-        HttpClient client, string baseUrl, JsonObject payload,
+        HttpClient client, ModelSpec model, JsonObject payload,
         IReadOnlyDictionary<string, string>? headers, ImagesOptions? options,
         CancellationToken cancellationToken)
     {
@@ -217,7 +206,7 @@ public static class OpenRouterImages
         {
             using var perCallCts = CancellationTokenSource.CreateLinkedTokenSource(effectiveSignal);
             if (options?.TimeoutMs is { } timeout) perCallCts.CancelAfter(timeout);
-            var request = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl.TrimEnd('/')}/chat/completions")
+            var request = new HttpRequestMessage(HttpMethod.Post, $"{model.BaseUrl.TrimEnd('/')}/chat/completions")
             {
                 Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"),
             };
@@ -228,13 +217,22 @@ public static class OpenRouterImages
             try
             {
                 var response = await client.SendAsync(request, perCallCts.Token).ConfigureAwait(false);
+                var responseHeaders = response.Headers.ToDictionary(
+                    kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase);
+                if (options?.OnResponse is { } onResponse)
+                {
+                    await onResponse(new ProviderResponse
+                    {
+                        Status = (int)response.StatusCode,
+                        Headers = responseHeaders,
+                    }, model).ConfigureAwait(false);
+                }
                 if (!response.IsSuccessStatusCode)
                 {
                     var body = await response.Content.ReadAsStringAsync(perCallCts.Token).ConfigureAwait(false);
                     throw new ProviderHttpException(
                         (int)response.StatusCode, body,
-                        headers: response.Headers.ToDictionary(
-                            kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase));
+                        headers: responseHeaders);
                 }
                 return response;
             }

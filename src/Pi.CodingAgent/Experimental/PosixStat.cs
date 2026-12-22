@@ -25,6 +25,9 @@ internal static class PosixStat
     [DllImport("libc", SetLastError = true, EntryPoint = "lstat")]
     private static extern int LstatRaw(string path, byte[] buffer);
 
+    [DllImport("libc", SetLastError = true, EntryPoint = "lstat$INODE64")]
+    private static extern int LstatInode64Raw(string path, byte[] buffer);
+
     [DllImport("libc", SetLastError = true, EntryPoint = "getuid")]
     private static extern uint GetUidRaw();
 
@@ -40,7 +43,23 @@ internal static class PosixStat
         try
         {
             var buffer = new byte[256];
-            return LstatRaw(path, buffer) == 0 ? FromBuffer(buffer) : null;
+            int rc;
+            if (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+            {
+                try
+                {
+                    rc = LstatInode64Raw(path, buffer);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    rc = LstatRaw(path, buffer);
+                }
+            }
+            else
+            {
+                rc = LstatRaw(path, buffer);
+            }
+            return rc == 0 ? FromBuffer(buffer, OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture) : null;
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
         {
@@ -49,20 +68,27 @@ internal static class PosixStat
         }
     }
 
-    private static Entry FromBuffer(byte[] buffer)
+    internal static Entry FromBuffer(byte[] buffer, bool macOs, Architecture arch)
     {
         int mode;
         uint uid;
-        if (OperatingSystem.IsMacOS())
+        if (macOs)
         {
-            // XNU struct stat (x86_64/arm64): st_dev@0(4) st_mode@4(2) st_nlink@6(2)
+            // XNU struct stat (x86_64 $INODE64 / arm64): st_dev@0(4) st_mode@4(2) st_nlink@6(2)
             // st_ino@8(8) st_uid@16(4) st_gid@20(4) …
             mode = BitConverter.ToUInt16(buffer, 4);
             uid = BitConverter.ToUInt32(buffer, 16);
         }
+        else if (arch == Architecture.Arm64)
+        {
+            // Linux arm64 asm-generic struct stat: st_dev@0(8) st_ino@8(8) st_mode@16(4)
+            // st_nlink@20(4) st_uid@24(4) st_gid@28(4) …
+            mode = BitConverter.ToInt32(buffer, 16);
+            uid = BitConverter.ToUInt32(buffer, 24);
+        }
         else
         {
-            // glibc struct stat (x86_64/arm64): st_dev@0(8) st_ino@8(8) st_nlink@16(8)
+            // glibc x86_64 struct stat: st_dev@0(8) st_ino@8(8) st_nlink@16(8)
             // st_mode@24(4) st_uid@28(4) st_gid@32(4) …
             mode = BitConverter.ToInt32(buffer, 24);
             uid = BitConverter.ToUInt32(buffer, 28);

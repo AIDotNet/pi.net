@@ -13,7 +13,7 @@ internal static class FileStat
 
     public readonly record struct Entry(EntryKind Kind, long Size, double MtimeMs);
 
-    /// <summary>0 = 直接 stat/lstat 符号（glibc ≥ 2.33、musl、macOS），1 = __xstat/__lxstat 回退，-1 = 已定论。</summary>
+    /// <summary>0 = 直接 stat/lstat 符号（glibc ≥ 2.33、musl、macOS arm64），1 = __xstat/__lxstat 回退，2 = macOS x64 $INODE64，-1 = 已定论。</summary>
     private static int _mode = 0;
     private static bool _resolved;
 
@@ -39,6 +39,12 @@ internal static class FileStat
     [DllImport("libc", SetLastError = true, EntryPoint = "stat")]
     private static extern int StatRaw(string path, byte[] buf);
 
+    [DllImport("libc", SetLastError = true, EntryPoint = "lstat$INODE64")]
+    private static extern int LstatInode64Raw(string path, byte[] buf);
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "stat$INODE64")]
+    private static extern int StatInode64Raw(string path, byte[] buf);
+
     [DllImport("libc", SetLastError = true, EntryPoint = "__lxstat")]
     private static extern int LXStat(int version, string path, byte[] buf);
 
@@ -52,9 +58,14 @@ internal static class FileStat
             var buf = new byte[256];
             int rc;
             var macOs = OperatingSystem.IsMacOS();
+            var arch = RuntimeInformation.ProcessArchitecture;
             if (!_resolved)
             {
-                rc = TryCall(path, buf, follow, macOs);
+                rc = TryCall(path, buf, follow, macOs, arch);
+            }
+            else if (_mode == 2)
+            {
+                rc = follow ? StatInode64Raw(path, buf) : LstatInode64Raw(path, buf);
             }
             else if (_mode == 0)
             {
@@ -64,15 +75,32 @@ internal static class FileStat
             {
                 rc = follow ? XStat(1, path, buf) : LXStat(1, path, buf);
             }
-            return rc == 0 ? FromUnixBuf(buf, macOs) : null;
+            return rc == 0 ? FromUnixBuf(buf, macOs, arch) : null;
         }
         catch (DllNotFoundException) { return null; }
         catch (EntryPointNotFoundException) { return null; }
         catch (TypeLoadException) { return null; }
     }
 
-    private static int TryCall(string path, byte[] buf, bool follow, bool macOs)
+    private static int TryCall(string path, byte[] buf, bool follow, bool macOs, Architecture arch)
     {
+        if (macOs && arch == Architecture.X64)
+        {
+            try
+            {
+                var rc = follow ? StatInode64Raw(path, buf) : LstatInode64Raw(path, buf);
+                if (rc == 0 || (rc == -1 && Marshal.GetLastWin32Error() is not (38 or 61)))
+                {
+                    _mode = 2;
+                    _resolved = true;
+                    return rc;
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // 继续走直接 stat/lstat 回退。
+            }
+        }
         try
         {
             var rc = follow ? StatRaw(path, buf) : LstatRaw(path, buf);
@@ -104,21 +132,37 @@ internal static class FileStat
         }
     }
 
-    private static Entry FromUnixBuf(byte[] buf, bool macOs)
+    internal static Entry FromUnixBuf(byte[] buf, bool macOs)
+        => FromUnixBuf(buf, macOs, RuntimeInformation.ProcessArchitecture);
+
+    internal static Entry FromUnixBuf(byte[] buf, bool macOs, Architecture arch)
     {
         long size, mtimSec, mtimNsec;
         int mode;
         if (macOs)
         {
-            // Darwin struct stat：dev@0(4) ino@8(8) mode@16(2) atim@32 mtim@48 ctim@64 birth@80 size@96。
-            mode = BitConverter.ToUInt16(buf, 16);
+            // Darwin 64-bit inode struct stat (x86_64 $INODE64 / arm64):
+            // dev@0(4) mode@4(2) nlink@6(2) ino@8(8) uid@16(4) gid@20(4) rdev@24(4)
+            // atim@32 mtim@48 ctim@64 birth@80 size@96。
+            mode = BitConverter.ToUInt16(buf, 4);
             mtimSec = BitConverter.ToInt64(buf, 48);
             mtimNsec = BitConverter.ToInt64(buf, 56);
             size = BitConverter.ToInt64(buf, 96);
         }
+        else if (arch == Architecture.Arm64)
+        {
+            // Linux arm64 asm-generic struct stat:
+            // dev@0 ino@8 mode@16(4) nlink@20(4) uid@24(4) gid@28(4) rdev@32
+            // size@48 blksize@56 blocks@64 atim@72 mtim@88 ctim@104。
+            mode = BitConverter.ToInt32(buf, 16);
+            size = BitConverter.ToInt64(buf, 48);
+            mtimSec = BitConverter.ToInt64(buf, 88);
+            mtimNsec = BitConverter.ToInt64(buf, 96);
+        }
         else
         {
-            // Linux x64/arm64 struct stat：dev@0 ino@8 nlink@16 mode@24 uid@28 gid@32 pad@36 rdev@40
+            // Linux x64 struct stat:
+            // dev@0 ino@8 nlink@16 mode@24(4) uid@28(4) gid@32 pad@36 rdev@40
             // size@48 blksize@56 blocks@64 atim@72 mtim@88 ctim@104。
             mode = BitConverter.ToInt32(buf, 24);
             size = BitConverter.ToInt64(buf, 48);

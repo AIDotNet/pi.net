@@ -105,8 +105,27 @@ public sealed class OAuthCallbackServer<T> : IDisposable
         var port = options.Port;
         if (port == 0) port = FindFreePort(options.Host);
         var listener = new HttpListener();
-        listener.Prefixes.Add($"http://{options.Host}:{port}/");
-        listener.Start(); // 端口被占用等失败在此抛 HttpListenerException
+        var hostPrefix = options.Host.Contains(':') ? $"[{options.Host}]" : options.Host;
+        listener.Prefixes.Add($"http://{hostPrefix}:{port}/");
+        var redirectHost = options.RedirectHost;
+        var hasDistinctRedirectHost = !string.IsNullOrEmpty(redirectHost)
+            && !string.Equals(redirectHost, options.Host, StringComparison.OrdinalIgnoreCase);
+        if (hasDistinctRedirectHost)
+        {
+            var formattedRedirect = redirectHost!.Contains(':') ? $"[{redirectHost}]" : redirectHost;
+            listener.Prefixes.Add($"http://{formattedRedirect}:{port}/");
+        }
+        try
+        {
+            listener.Start(); // 端口被占用等失败在此抛 HttpListenerException
+        }
+        catch (HttpListenerException) when (hasDistinctRedirectHost)
+        {
+            listener.Close();
+            listener = new HttpListener();
+            listener.Prefixes.Add($"http://{hostPrefix}:{port}/");
+            listener.Start();
+        }
         return new OAuthCallbackServer<T>(options, listener, port);
     }
 
