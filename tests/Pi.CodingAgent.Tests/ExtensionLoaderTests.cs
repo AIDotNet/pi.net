@@ -832,9 +832,11 @@ public class ExtensionLoaderTests : IDisposable
 
         var discovered = ExtensionLoader.DiscoverExtensionsInDir(dir);
 
+        // 目录枚举顺序由文件系统决定（Linux ext4 不保证按文件名排序），断言前统一排序。
         Assert.Equal(
-            [Path.Combine(dir, "a.ts"), Path.Combine(dir, "b.js")],
-            discovered);
+            new[] { Path.Combine(dir, "a.ts"), Path.Combine(dir, "b.js") }
+                .OrderBy(path => path, StringComparer.Ordinal),
+            discovered.OrderBy(path => path, StringComparer.Ordinal));
     }
 
     [Fact]
