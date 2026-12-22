@@ -1,9 +1,9 @@
 name: CI
 
-# 提交/PR 的常规校验：构建 + 打包冒烟。默认不跑测试，原因见下方 Test 步骤的说明。
+# 提交/PR 的常规校验：构建 + 打包冒烟 + 门禁测试（Windows 与 Ubuntu/macOS 跨平台矩阵）。
 # 发布本身由 nuget-publish.yml 负责，两者互不阻塞。
 #
-# 需要跑全量测试时：Actions -> CI -> Run workflow，勾选 run_tests。
+# 需要跑 net8.0 兼容门禁或观察宿主依赖工程时：Actions -> CI -> Run workflow，勾选 run_tests。
 #
 # 纯文档提交不触发：仓库里 docs:/memory 类提交约占三成，跑一遍完整编译没有信息量。
 # 注意 paths-ignore 只按「本次提交涉及的文件」判断——文档提交里一旦混进 .cs/.csproj，
@@ -130,7 +130,6 @@ jobs:
       # （Ai 的本地 HTTP 监听、Durable 的计时类用例）。重跑仍失败才算真失败。
       # 观察档：Tui / Env 两个工程，只告警，供在 runner 上观察环境差异。
       - name: Test (gate)
-        if: inputs.run_tests == true
         run: bash scripts/gate-tests.sh Release
 
       - name: Test (gate, net8.0 compatibility)
@@ -151,10 +150,94 @@ jobs:
           done
 
       - name: Upload test log
-        if: always() && inputs.run_tests == true
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: test-logs
+          path: test-*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  cross-platform-test:
+    name: Cross-platform tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', 'Directory.Build.targets') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Check generated docs
+        run: node scripts/gen-models-configuration.mjs --check
+
+      - name: Build (Release, net10.0)
+        run: dotnet build Pi.slnx -c Release -f net10.0 -p:TargetFrameworks=net10.0 -p:ContinuousIntegrationBuild=true
+
+      - name: Test (cross-platform gate)
+        run: |
+          bash scripts/gate-tests.sh Release \
+            tests/Pi.Telemetry.Tests/Pi.Telemetry.Tests.csproj \
+            tests/Pi.Protocol.Tests/Pi.Protocol.Tests.csproj \
+            tests/Pi.Agent.Tests/Pi.Agent.Tests.csproj \
+            tests/Pi.Ai.Tests/Pi.Ai.Tests.csproj \
+            tests/Pi.Chord.Tests/Pi.Chord.Tests.csproj \
+            tests/Pi.Codemode.Tests/Pi.Codemode.Tests.csproj \
+            tests/Pi.Durable.Tests/Pi.Durable.Tests.csproj \
+            tests/Pi.Evals.Tests/Pi.Evals.Tests.csproj \
+            tests/Pi.Mcp.Tests/Pi.Mcp.Tests.csproj \
+            tests/Pi.Server.Tests/Pi.Server.Tests.csproj
+
+      - name: Test (targeted Env / Tui / CodingAgent)
+        run: |
+          set -euo pipefail
+          tests/Pi.Env.Tests/bin/Release/net10.0/Pi.Env.Tests \
+            --filter-class "*SshTests*" \
+            --filter-class "*PathsTests*"
+          tests/Pi.Tui.Tests/bin/Release/net10.0/Pi.Tui.Tests \
+            --filter-class "*NativeModifiersTests*" \
+            --filter-class "*V110PerformanceParityTests*" \
+            --filter-class "*TuiMainScreen*" \
+            --filter-class "*Markdown*" \
+            --filter-class "*KeysAndUtilTests*"
+          tests/Pi.Tui.Tests/bin/Release/net10.0/Pi.Tui.Tests \
+            --filter-method "*FdQueryWithLeadingDashIsSeparatedByDoubleDash*"
+          tests/Pi.CodingAgent.Tests/bin/Release/net10.0/Pi.CodingAgent.Tests \
+            --filter-class "*ConfigurationSchemaTests*" \
+            --filter-class "*V110*" \
+            --filter-class "*ClientTests*" \
+            --filter-class "*ClientRuntimeTests*" \
+            --filter-class "*ServerStartupTests*" \
+            --filter-class "*ExtensionLoaderTests*"
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-logs-${{ matrix.os }}
           path: test-*.log
           retention-days: 7
           if-no-files-found: ignore

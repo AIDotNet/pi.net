@@ -148,6 +148,7 @@ public sealed partial class Markdown : IComponent
     // its source) can be collected between bursts of re-renders; a strong reference here is
     // observationally equivalent — the only difference is when the GC reclaims the tree.
     private (string Source, List<MarkedToken> Tokens, bool HasLinks)? _cachedTokens;
+    private Dictionary<string, MarkedToken>? _reusableTokens;
 
     /// <summary>上次渲染的顶层块，按源码（<see cref="MarkedToken.Raw"/>）缓存，下次渲染直接复用。</summary>
     private sealed class RenderedBlock
@@ -217,6 +218,7 @@ public sealed partial class Markdown : IComponent
         {
             var empty = Array.Empty<string>();
             _blocks = null;
+            _reusableTokens = null;
             _cachedText = _text;
             _cachedWidth = width;
             _cachedLines = empty;
@@ -236,10 +238,10 @@ public sealed partial class Markdown : IComponent
         }
         else
         {
-            var lexer = new MarkedLexer(ParserOptions);
-            tokens = lexer.Lex(normalizedText);
-            // 引用式链接（`[a]: url`）跨块解析：这种文本不复用块，否则改一行定义会让复用的旧块留着旧链接。
-            hasLinks = lexer.Links.Count > 0;
+            var (lexedTokens, reusable, lexHasLinks) = LexReusingInline(normalizedText, _reusableTokens);
+            tokens = lexedTokens;
+            hasLinks = lexHasLinks;
+            _reusableTokens = reusable;
             TrimPartialClosingFences(tokens);
             RemoveHtmlCommentBlocks(tokens);
             _cachedTokens = (normalizedText, tokens, hasLinks);
@@ -343,6 +345,94 @@ public sealed partial class Markdown : IComponent
         _cachedLines = result.ToArray();
 
         return result.Count > 0 ? _cachedLines : [""];
+    }
+
+    private static (List<MarkedToken> Tokens, Dictionary<string, MarkedToken>? Reusable, bool HasLinks) LexReusingInline(
+        string source,
+        Dictionary<string, MarkedToken>? previous)
+    {
+        var lexer = new MarkedLexer(ParserOptions);
+        var tokens = lexer.Tokens;
+        lexer.BlockTokens(source.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'), tokens);
+        // 引用式链接（`[a]: url`）跨块解析：这种文本不复用块，否则改一行定义会让复用的旧块留着旧链接。
+        var hasLinks = lexer.Links.Count > 0;
+        var reusable = hasLinks ? null : new Dictionary<string, MarkedToken>(StringComparer.Ordinal);
+        var queue = lexer.InlineQueue;
+        bool InlineStateClear() => !lexer.State.InLink && !lexer.State.InRawBlock;
+        var next = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var arrays = new HashSet<List<MarkedToken>>(ReferenceEqualityComparer.Instance);
+            CollectTokenArrays(tokens[i], arrays);
+            var end = next;
+            while (end < queue.Count && arrays.Contains(queue[end].Tokens)) end++;
+            var isLast = i == tokens.Count - 1;
+            var clearBefore = InlineStateClear();
+            MarkedToken? cached = null;
+            if (reusable is not null && clearBefore && !isLast && previous is not null)
+            {
+                previous.TryGetValue(tokens[i].Raw, out cached);
+            }
+            if (cached is not null)
+            {
+                tokens[i] = cached;
+            }
+            else
+            {
+                for (var q = next; q < end; q++)
+                {
+                    lexer.InlineTokens(queue[q].Src, queue[q].Tokens);
+                }
+            }
+            next = end;
+            if (reusable is not null && clearBefore && !isLast && InlineStateClear())
+            {
+                reusable[tokens[i].Raw] = tokens[i];
+            }
+        }
+        for (; next < queue.Count; next++)
+        {
+            lexer.InlineTokens(queue[next].Src, queue[next].Tokens);
+        }
+        return (tokens, reusable, hasLinks);
+    }
+
+    private static void CollectTokenArrays(MarkedToken token, HashSet<List<MarkedToken>> into)
+    {
+        void Add(List<MarkedToken>? list)
+        {
+            if (list is null) return;
+            into.Add(list);
+            foreach (var child in list) CollectTokenArrays(child, into);
+        }
+        switch (token.Type)
+        {
+            case "list":
+                if (token.Items is not null)
+                {
+                    foreach (var item in token.Items) Add(item.Tokens);
+                }
+                break;
+            case "table":
+                if (token.Header is not null)
+                {
+                    foreach (var cell in token.Header) Add(cell.Tokens);
+                }
+                if (token.Rows is not null)
+                {
+                    foreach (var row in token.Rows)
+                    {
+                        foreach (var cell in row) Add(cell.Tokens);
+                    }
+                }
+                break;
+            case "blockquote":
+            case "heading":
+            case "paragraph":
+            case "text":
+                Add(token.Tokens);
+                break;
+        }
     }
 
     /// <summary>

@@ -716,7 +716,7 @@ internal static class NativeModifiers
     private static extern short GetAsyncKeyState(int vKey);
 
     /// <summary>CoreGraphics <c>CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)</c>。</summary>
-    [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]
+    [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", EntryPoint = "CGEventSourceFlagsState")]
     private static extern ulong EventSourceFlagsState(int stateId);
 }
 

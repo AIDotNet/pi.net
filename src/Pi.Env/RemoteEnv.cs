@@ -1244,11 +1244,17 @@ public sealed class RemoteExecutionEnv : IExecutionEnv
         var settled = false;
         long? running = null;
         using var controller = new CancellationTokenSource();
-        void OnAbort() => controller.Cancel();
-        if (signal is { } token)
+        void OnAbort()
         {
-            token.Register(OnAbort);
+            try
+            {
+                controller.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
+        using var abortRegistration = signal is { } token ? token.Register(OnAbort) : default;
 
         try
         {

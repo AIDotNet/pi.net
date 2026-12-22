@@ -30,6 +30,7 @@ namespace Pi.Ai;
 [JsonSerializable(typeof(Pi.Ai.Types.ClassifierQuestion))]
 [JsonSerializable(typeof(Pi.Ai.Types.ClassifierResult))]
 [JsonSerializable(typeof(Pi.Ai.Models.ModelSpec))]
+[JsonSerializable(typeof(Pi.Ai.Api.GoogleInteractionsOptions))]
 [JsonSerializable(typeof(Pi.Ai.ModelsStoreEntry))]
 [JsonSerializable(typeof(Pi.Ai.Auth.Credential))]
 [JsonSerializable(typeof(System.Collections.Generic.List<Pi.Ai.Types.ContentBlock>))]

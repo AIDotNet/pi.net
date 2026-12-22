@@ -86,7 +86,7 @@ public sealed class EvalFileProbeTests
     [SupportedOSPlatform("linux")]
     public void RootOnlyProbeRejectsGroupReadableFiles()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix permissions are required.");
+        Assert.SkipWhen(!OperatingSystem.IsLinux(), "Linux root-only file semantics are required.");
         var path = Path.GetTempFileName();
         try
         {
@@ -106,7 +106,7 @@ public sealed class EvalFileProbeTests
     [SupportedOSPlatform("linux")]
     public void SandboxProbeRejectsReadableFiles()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix permissions are required.");
+        Assert.SkipWhen(!OperatingSystem.IsLinux(), "Linux sandbox file semantics are required.");
         var path = Path.GetTempFileName();
         try
         {

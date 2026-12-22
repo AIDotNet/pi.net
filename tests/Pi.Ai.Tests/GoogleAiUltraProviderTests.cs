@@ -1,3 +1,4 @@
+using Pi.Ai.Api;
 using Pi.Ai.Models;
 using Pi.Ai.Providers;
 using Xunit;
@@ -14,6 +15,10 @@ public class GoogleAiUltraProviderTests
         Assert.Equal("google-ai-ultra", provider.Id);
         Assert.Equal("Google AI Ultra plan", provider.Name);
         Assert.Equal(GoogleAiUltra.BaseUrl, provider.BaseUrl);
+        Assert.NotNull(provider.Auth?.OAuth);
+        Assert.True(provider.Auth!.OAuth!.IsSubscription);
+        Assert.Equal("google-interactions", provider.GetModels().First().Api);
+        Assert.NotNull(ApiRegistry.GetApiProvider("google-interactions"));
 
         var models = provider.GetModels();
         Assert.Contains(models, model => model.Id == "gemini-4-hydrogen");

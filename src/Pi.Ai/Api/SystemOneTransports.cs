@@ -290,14 +290,23 @@ public static class PiImage
                     if (value is not null) request.Headers.TryAddWithoutValidation(key, value);
                 }
                 var httpResponse = await client.SendAsync(request, perCallCts.Token).ConfigureAwait(false);
+                var responseHeaders = httpResponse.Headers.ToDictionary(
+                    kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase);
+                if (options?.OnResponse is { } onResponse)
+                {
+                    await onResponse(new ProviderResponse
+                    {
+                        Status = (int)httpResponse.StatusCode,
+                        Headers = responseHeaders,
+                    }, model).ConfigureAwait(false);
+                }
                 if (!httpResponse.IsSuccessStatusCode)
                 {
                     var errorBody = await httpResponse.Content.ReadAsStringAsync(perCallCts.Token)
                         .ConfigureAwait(false);
                     throw new ProviderHttpException(
                         (int)httpResponse.StatusCode, errorBody,
-                        headers: httpResponse.Headers.ToDictionary(
-                            kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase));
+                        headers: responseHeaders);
                 }
                 return httpResponse;
             }, new ProviderRetryOptions
@@ -306,16 +315,6 @@ public static class PiImage
                 MaxRetryDelayMs = options?.MaxRetryDelayMs,
                 Signal = signal,
             }).ConfigureAwait(false);
-
-            if (options?.OnResponse is { } onResponse)
-            {
-                await onResponse(new ProviderResponse
-                {
-                    Status = (int)response.StatusCode,
-                    Headers = response.Headers.ToDictionary(
-                        kv => kv.Key, kv => string.Join(",", kv.Value), StringComparer.OrdinalIgnoreCase),
-                }, model).ConfigureAwait(false);
-            }
 
             var body = JsonNode.Parse(
                 await response.Content.ReadAsStringAsync(signal).ConfigureAwait(false)) as JsonObject

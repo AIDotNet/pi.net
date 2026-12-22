@@ -1820,6 +1820,15 @@ public static class OpenAiCompletions
                         var httpResponse = await client.SendAsync(
                             request, HttpCompletionOption.ResponseHeadersRead, perCall.Token)
                             .ConfigureAwait(false);
+                        var responseHeaders = ResponseHeaders(httpResponse);
+                        if (options?.OnResponse is { } onResponse)
+                        {
+                            await onResponse(new ProviderResponse
+                            {
+                                Status = (int)httpResponse.StatusCode,
+                                Headers = responseHeaders,
+                            }, model).ConfigureAwait(false);
+                        }
                         if (!httpResponse.IsSuccessStatusCode)
                         {
                             var body = await httpResponse.Content.ReadAsStringAsync(perCall.Token)
@@ -1827,7 +1836,7 @@ public static class OpenAiCompletions
                             throw new ProviderHttpException(
                                 (int)httpResponse.StatusCode, body,
                                 $"{(int)httpResponse.StatusCode}: {body}",
-                                headers: ResponseHeaders(httpResponse));
+                                headers: responseHeaders);
                         }
                         return httpResponse;
                     }
@@ -1846,15 +1855,6 @@ public static class OpenAiCompletions
                     MaxRetryDelayMs = options?.MaxRetryDelayMs,
                     Signal = signal,
                 }).ConfigureAwait(false);
-
-                if (options?.OnResponse is { } onResponse)
-                {
-                    await onResponse(new ProviderResponse
-                    {
-                        Status = (int)response.StatusCode,
-                        Headers = ResponseHeaders(response),
-                    }, model).ConfigureAwait(false);
-                }
 
                 stream.Push(new AssistantMessageEvent.Start(output.Snapshot()));
 

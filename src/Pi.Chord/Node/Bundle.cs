@@ -304,14 +304,17 @@ public static class FacetBundler
         cancellationToken.ThrowIfCancellationRequested();
         var backupDirectory = $"{outputDirectory}.old-{Guid.NewGuid()}";
         var movedExisting = false;
-        try
+        if (Directory.Exists(outputDirectory))
         {
-            Directory.Move(outputDirectory, backupDirectory);
-            movedExisting = true;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // 输出目录不存在 → 直接就位。
+            try
+            {
+                Directory.Move(outputDirectory, backupDirectory);
+                movedExisting = true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // 并发场景下目录刚被移走 → 直接就位。
+            }
         }
         try
         {

@@ -108,6 +108,25 @@ public class AltScreenViewFrameTests
     }
 
     [Fact]
+    public void InputFramesInvalidateTheCachedLayoutSoTypingEchoes()
+    {
+        var terminal = new StringTerminal(40, 10);
+        var tui = new TuiAltScreen(terminal);
+        var input = new Input();
+        tui.AddChild(input);
+        tui.Start();
+        tui.SetFocus(input);
+        tui.RenderNow();
+        Assert.DoesNotContain(tui.GetScreenLines(), line => line.Contains("> a", StringComparison.Ordinal));
+
+        // 输入框的 handleInput 只改自身状态，依赖 TuiBase 在立即渲染前失效布局缓存。
+        terminal.SendInput("a");
+        tui.RenderNow();
+
+        Assert.Contains(tui.GetScreenLines(), line => line.Contains("> a", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AFrameInvalidatedWhileRenderingIsRedrawnFromAFreshCache()
     {
         // 视口要装得下全部内容，否则组件会被滚出屏幕、断言看不到文本。

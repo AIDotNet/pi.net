@@ -135,6 +135,13 @@ public static class ApiRegistry
                 model, context, FromJson<GoogleOptions>(options), client, ct),
             StreamSimple = GoogleGenerativeAi.StreamSimple,
         });
+        yield return ("google-interactions", new ApiProvider
+        {
+            Api = "google-interactions",
+            Stream = (model, context, options, client, ct) => GoogleInteractions.Stream(
+                model, context, FromJson<GoogleInteractionsOptions>(options), client, ct),
+            StreamSimple = GoogleInteractions.StreamSimple,
+        });
         yield return ("google-vertex", new ApiProvider
         {
             Api = "google-vertex",

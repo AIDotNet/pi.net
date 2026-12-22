@@ -592,6 +592,39 @@ public class AutocompleteCorpusTests
         }
     }
 
+    [Fact]
+    public async Task FdQueryWithLeadingDashIsSeparatedByDoubleDash()
+    {
+        List<string>? capturedArgs = null;
+        var provider = new CombinedAutocompleteProvider(FixtureData.Value.Root, null, "fd");
+        CombinedAutocompleteProvider.FdProcessOverride = args =>
+        {
+            capturedArgs = args.ToList();
+            return (0, "-test.txt\n");
+        };
+
+        try
+        {
+            var lines = new[] { "@-test" };
+            var result = await provider.GetSuggestionsAsync(
+                lines,
+                0,
+                lines[0].Length,
+                new AutocompleteRequest(CancellationToken.None));
+
+            Assert.NotNull(capturedArgs);
+            var separatorIndex = capturedArgs!.IndexOf("--");
+            Assert.True(separatorIndex >= 0, $"expected '--' in fd args: {string.Join(" ", capturedArgs)}");
+            Assert.Equal(capturedArgs.Count - 2, separatorIndex);
+            Assert.Contains("-test", capturedArgs[separatorIndex + 1]);
+            Assert.NotNull(result);
+        }
+        finally
+        {
+            CombinedAutocompleteProvider.FdProcessOverride = null;
+        }
+    }
+
     // ------------------------------------------------------------------
     // Tab trigger
     // ------------------------------------------------------------------

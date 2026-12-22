@@ -1219,6 +1219,15 @@ public static class AnthropicMessages
                                 var httpResponse = await client.SendAsync(
                                     request, HttpCompletionOption.ResponseHeadersRead, perCallCts.Token)
                                     .ConfigureAwait(false);
+                                var responseHeaders = ResponseHeaders(httpResponse);
+                                if (options?.OnResponse is { } onResponse)
+                                {
+                                    await onResponse(new ProviderResponse
+                                    {
+                                        Status = (int)httpResponse.StatusCode,
+                                        Headers = responseHeaders,
+                                    }, model).ConfigureAwait(false);
+                                }
                                 if (!httpResponse.IsSuccessStatusCode)
                                 {
                                     var errorBody = await httpResponse.Content.ReadAsStringAsync(perCallCts.Token)
@@ -1226,7 +1235,7 @@ public static class AnthropicMessages
                                     throw new ProviderHttpException(
                                         (int)httpResponse.StatusCode, errorBody,
                                         $"{(int)httpResponse.StatusCode}: {errorBody}",
-                                        headers: ResponseHeaders(httpResponse));
+                                        headers: responseHeaders);
                                 }
                                 return httpResponse;
                             }
@@ -1283,15 +1292,6 @@ public static class AnthropicMessages
                             new DiagnosticErrorInfo(null, error.Message, null, null),
                             new JsonObject { ["reason"] = "strict_tool_limits_exceeded" }));
                     }
-                }
-
-                if (options?.OnResponse is { } onResponse)
-                {
-                    await onResponse(new ProviderResponse
-                    {
-                        Status = (int)response.StatusCode,
-                        Headers = ResponseHeaders(response),
-                    }, model).ConfigureAwait(false);
                 }
 
                 stream.Push(new AssistantMessageEvent.Start(output.Snapshot()));
