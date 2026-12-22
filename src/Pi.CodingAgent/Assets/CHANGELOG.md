@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.11.0] - 2026-12-22
+
+Aligned with upstream `pi` v1.11.0 (`7682aa7ad`). Full migration and verification details are in
+the repository-root `CHANGELOG.md` and `docs/v1.11.0-disposition.md`.
+
+- Added `AgentLoopConfig.missingToolError` and `ToolDefinition.directCallError` (codemode guides direct calls of script-only tools).
+- Added Claude Opus/Sonnet 5.6, Gemini Helium and Cloudflare Clef 2; Google compat flags (`thinkingConfig`, `requiresToolCallId`, `supportsStrictMode`) and Claude strict-tool rejection / `schema_enforcement_failed` handling.
+- Added decision and image models in `models.json` (`type`, `imageModelOverrides`, `classifierModelOverrides`) with per-type overrides and override headers winning over extension model headers.
+- `@` file completion inserts plain paths; file tools keep leading `@` and Unicode spaces; `MarkdownTheme.resolveLink`/`showLinkUrls` with file link resolution and the `markdown.showLinkUrls` setting.
+- Added `ModelRuntime.dispose()` with session-replacement retirement and credential-write settling; PowerShell sets `POWERSHELL_TELEMETRY_OPTOUT=1`; `read` names the file in image results; MCP sign-in/refresh accept a `fetch` option.
+
 ## [1.10.0] - 2026-12-21
 
 Aligned with upstream `pi` v1.10.0 (`23b38e60d`). Full migration and verification details are in
