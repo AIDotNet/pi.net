@@ -200,6 +200,7 @@ public sealed partial class Models
             LastModified = entry.LastModified,
             CheckedAt = entry.CheckedAt,
             Etag = entry.Etag,
+            Source = entry.Source,
         };
 
     /// <summary>一次 provider 刷新阶段：读存储 → 恢复缓存 → （允许时）联网抓取。</summary>
@@ -644,7 +645,7 @@ public sealed partial class Models
     /// 合并基础请求头与覆盖项：同名（不区分大小写）的覆盖项替换基础项，且沿用覆盖项的大小写。
     /// 对应 TS <c>mergeHeaders</c>。
     /// </summary>
-    internal static IReadOnlyDictionary<string, string?>? MergeHeaders(
+    public static IReadOnlyDictionary<string, string?>? MergeHeaders(
         IReadOnlyDictionary<string, string?>? baseHeaders,
         IReadOnlyDictionary<string, string?>? overrideHeaders)
     {

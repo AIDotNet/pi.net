@@ -530,12 +530,12 @@ public sealed class ThinkingSelectorComponentTests : SelectorTestFixture
 
         var mediumRow = LevelRow(selector, "medium");
         Assert.NotNull(mediumRow);
-        Assert.Contains("Moderate reasoning (~8k tokens)", mediumRow, StringComparison.Ordinal);
+        Assert.Contains("Moderate reasoning", mediumRow, StringComparison.Ordinal);
         Assert.DoesNotContain("· default", mediumRow, StringComparison.Ordinal);
 
         var highRow = LevelRow(selector, "high");
         Assert.NotNull(highRow);
-        Assert.Contains("Deep reasoning (~16k tokens) · default", highRow, StringComparison.Ordinal);
+        Assert.Contains("Deep reasoning · default", highRow, StringComparison.Ordinal);
     }
 
     [Fact]

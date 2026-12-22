@@ -227,6 +227,11 @@ public sealed class ModelRuntime : IModelResolverRuntime
         Auth = [],
     };
 
+    /// <summary>上游 1.11.0 的 <c>lifetime</c>：dispose 后中止目录刷新与认证解析，避免已替换的
+    /// 运行时再启动新的 OAuth 刷新（#11692）。</summary>
+    private readonly CancellationTokenSource _lifetime = new();
+    private volatile bool _disposed;
+
     private int _availabilityRefreshSeq;
     private int _availabilityErrorSeq;
     private readonly Dictionary<string, int> _providerAvailabilitySeq = new(StringComparer.Ordinal);
@@ -721,6 +726,26 @@ public sealed class ModelRuntime : IModelResolverRuntime
     /// refresh），避免一次性 refresh token 已用掉、新 token 却没保存下来。
     /// </summary>
     public Task SettleCredentialWritesAsync() => _credentials.SettledAsync();
+
+    /// <summary>
+    /// 退休该运行时（上游 1.11.0 <c>ModelRuntime.dispose()</c>）：中止其目录刷新与认证解析，
+    /// 使已替换的会话不再启动新的 OAuth 刷新；等待进行中的凭据写入完成后返回，
+    /// 因此退出不会丢失已开始刷新的轮换 refresh token（#11692）。
+    /// </summary>
+    public async Task DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _lifetime.Cancel();
+        try
+        {
+            await SettleCredentialWritesAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifetime.Dispose();
+        }
+    }
 
     public AuthStatus GetProviderAuthStatus(string providerId)
     {
@@ -1357,7 +1382,13 @@ public sealed class ModelRuntime : IModelResolverRuntime
 
     private void FireAndForgetRefresh()
     {
-        var refresh = RefreshAsync(new ModelsRefreshOptions { AllowNetwork = false });
+        // 退休后的运行时不再启动新的目录刷新/认证解析（上游 1.11.0 dispose 语义）。
+        if (_disposed) return;
+        var refresh = RefreshAsync(new ModelsRefreshOptions
+        {
+            AllowNetwork = false,
+            Signal = _lifetime.Token,
+        });
         PendingBackgroundRefresh = refresh.ContinueWith(
             static task => _ = task.Exception,
             CancellationToken.None,

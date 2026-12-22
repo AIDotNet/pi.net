@@ -270,7 +270,12 @@ public static partial class ToolExecution
 
         var tool = (context.Tools ?? []).FirstOrDefault(t => t.Name == toolCall.Name);
         if (tool is null)
-            return new PreparedCall.Blocked(toolCall, AgentToolResult.FromError($"Tool not found: {toolCall.Name}"), false);
+        {
+            // 上游 1.11.0：应用可用 missingToolError 自定义缺失工具的错误文本（例如指出
+            // 该工具只在 codemode 脚本中可用）。返回 null 时回退到默认文本。
+            var message = config.MissingToolError?.Invoke(toolCall) ?? $"Tool not found: {toolCall.Name}";
+            return new PreparedCall.Blocked(toolCall, AgentToolResult.FromError(message), false);
+        }
 
         // 参数兼容垫片。
         object? preparedArgs = toolCall.Arguments;

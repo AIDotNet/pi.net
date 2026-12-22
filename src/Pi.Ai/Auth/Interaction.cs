@@ -19,8 +19,12 @@ public abstract record AuthPrompt
     /// <summary>密文输入（回显遮蔽）。对应 TS <c>{ type: "secret" }</c>。</summary>
     public sealed record Secret(string Message, string? Placeholder = null) : AuthPrompt;
 
-    /// <summary>单选；返回所选 <see cref="AuthSelectOption.Id"/>。对应 TS <c>{ type: "select" }</c>。</summary>
-    public sealed record Select(string Message, IReadOnlyList<AuthSelectOption> Options) : AuthPrompt;
+    /// <summary>
+    /// 单选；返回所选 <see cref="AuthSelectOption.Id"/>。对应 TS <c>{ type: "select" }</c>。
+    /// <paramref name="Default"/> 是应用可不经询问直接选中的选项 id（上游 1.11.0 <c>AuthPrompt.default</c>）；
+    /// 忽略它的交互实现行为不变。
+    /// </summary>
+    public sealed record Select(string Message, IReadOnlyList<AuthSelectOption> Options, string? Default = null) : AuthPrompt;
 
     /// <summary>手动粘贴授权码/重定向 URL。对应 TS <c>{ type: "manual_code" }</c>。</summary>
     public sealed record ManualCode(string Message, string? Placeholder = null) : AuthPrompt;

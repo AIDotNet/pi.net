@@ -40,6 +40,10 @@
       "deepseek-v4-pro"
     ],
     [
+      "google-ai-ultra",
+      "gemini-helium"
+    ],
+    [
       "google",
       "gemini-4-argon"
     ],

@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Pi.Tui.Components;
 
 namespace Pi.Tui;
@@ -14,6 +15,13 @@ public sealed record AutocompleteItem
     public required string Label { get; init; }
 
     public string? Description { get; init; }
+
+    /// <summary>
+    /// 仅用于打开补全的前导字符（上游 1.11.0 <c>AutocompleteItem.trigger</c>）。应用补全时
+    /// Editor 把它们从文本中移除，但传回 provider 的行里保留，使光标留在插入的 token 中继续补全。
+    /// 例如 <c>@</c> 文件补全：插入的是纯路径，不带 <c>@</c>。
+    /// </summary>
+    public string? Trigger { get; init; }
 }
 
 /// <summary>Result of a suggestion query (port of the TS <c>AutocompleteSuggestions</c>).</summary>
@@ -89,7 +97,7 @@ public sealed class ItemCommand : AutocompleteCommand
 /// <summary>
 /// Port of <c>autocomplete.ts</c>: slash-command and file-path completion.
 /// </summary>
-public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
+public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
 {
     private static readonly HashSet<char> PathDelimiters = [' ', '\t', '"', '\'', '='];
 
@@ -242,17 +250,23 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
         var currentLine = LineAt(lines, cursorLine);
         var beforePrefix = JsString.Slice(currentLine, 0, cursorCol - prefix.Length);
         var afterCursor = JsString.Slice(currentLine, cursorCol);
+        // 上游 1.11.0：item.Trigger 是仅用于打开补全的前导字符（如 `@`），应用时从文本中移除，
+        // provider 侧仍能看到它以便继续在目录内补全。于是插入的是纯路径，不带 `@`。
+        var trigger = item.Trigger;
+        var insertValue = !string.IsNullOrEmpty(trigger) && prefix.StartsWith(trigger, StringComparison.Ordinal)
+            ? item.Value[trigger.Length..]
+            : item.Value;
         var isQuotedPrefix = prefix.StartsWith('"') || prefix.StartsWith("@\"", StringComparison.Ordinal);
         var hasLeadingQuoteAfterCursor = afterCursor.StartsWith('"');
-        var hasTrailingQuoteInItem = item.Value.EndsWith('"');
+        var hasTrailingQuoteInItem = insertValue.EndsWith('"');
         var adjustedAfterCursor =
             isQuotedPrefix && hasTrailingQuoteInItem && hasLeadingQuoteAfterCursor
                 ? JsString.Slice(afterCursor, 1)
                 : afterCursor;
 
         var isDirectory = item.Label.EndsWith('/');
-        var hasTrailingQuote = item.Value.EndsWith('"');
-        var cursorOffset = isDirectory && hasTrailingQuote ? item.Value.Length - 1 : item.Value.Length;
+        var hasTrailingQuote = insertValue.EndsWith('"');
+        var cursorOffset = isDirectory && hasTrailingQuote ? insertValue.Length - 1 : insertValue.Length;
 
         // Slash commands sit at the start of the line and have no path separator after the first "/".
         var isSlashCommand = prefix.StartsWith('/')
@@ -260,18 +274,18 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
             && !JsString.Slice(prefix, 1).Contains('/');
         if (isSlashCommand)
         {
-            var newLine = $"{beforePrefix}/{item.Value} {adjustedAfterCursor}";
+            var newLine = $"{beforePrefix}/{insertValue} {adjustedAfterCursor}";
             return new CompletionApplication(
                 SetLine(lines, cursorLine, newLine),
                 cursorLine,
-                beforePrefix.Length + item.Value.Length + 2);
+                beforePrefix.Length + insertValue.Length + 2);
         }
 
         // File attachment: don't add a space after directories so the user can keep completing.
         if (prefix.StartsWith('@'))
         {
             var suffix = isDirectory ? "" : " ";
-            var newLine = $"{beforePrefix}{item.Value}{suffix}{adjustedAfterCursor}";
+            var newLine = $"{beforePrefix}{insertValue}{suffix}{adjustedAfterCursor}";
             return new CompletionApplication(
                 SetLine(lines, cursorLine, newLine),
                 cursorLine,
@@ -282,14 +296,14 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
         if (textBeforeCursor.Contains('/') && textBeforeCursor.Contains(' '))
         {
             // Likely a command argument completion.
-            var newLine = beforePrefix + item.Value + adjustedAfterCursor;
+            var newLine = beforePrefix + insertValue + adjustedAfterCursor;
             return new CompletionApplication(
                 SetLine(lines, cursorLine, newLine),
                 cursorLine,
                 beforePrefix.Length + cursorOffset);
         }
 
-        var completedLine = beforePrefix + item.Value + adjustedAfterCursor;
+        var completedLine = beforePrefix + insertValue + adjustedAfterCursor;
         return new CompletionApplication(
             SetLine(lines, cursorLine, completedLine),
             cursorLine,
@@ -517,12 +531,20 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
         return (prefix, false, false);
     }
 
+    /// <summary>上游 1.11.0：<c>/export</c> 这样单段的绝对路径（前面可能是 <c>/</c>）。</summary>
+    [GeneratedRegex(@"^/[^/]+$")]
+    private static partial Regex SingleSegmentAbsolutePathRegex();
+
     internal static string BuildCompletionValue(string path, bool isAtPrefix, bool isQuotedPrefix)
     {
-        var needsQuotes = isQuotedPrefix || ContainsSeparator(path);
+        // 上游 1.11.0：Editor 应用补全时会移除 `@` trigger，因此以 `!` 或 `/` 开头的路径
+        // 必须写成 `./!date` 或 `"/export"`，让文本自身表明它是路径而非命令。
+        var text = isAtPrefix && path.StartsWith('!') ? $"./{path}" : path;
+        var needsQuotes = isQuotedPrefix || ContainsSeparator(text)
+            || (isAtPrefix && SingleSegmentAbsolutePathRegex().IsMatch(text));
         var prefix = isAtPrefix ? "@" : "";
 
-        return needsQuotes ? $"{prefix}\"{path}\"" : prefix + path;
+        return needsQuotes ? $"{prefix}\"{text}\"" : prefix + text;
     }
 
     // ------------------------------------------------------------------
@@ -728,6 +750,7 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
                 {
                     Value = value,
                     Label = name + (isDirectory ? "/" : ""),
+                    Trigger = "@",
                 });
             }
 
@@ -885,6 +908,7 @@ public sealed class CombinedAutocompleteProvider : IAutocompleteProvider
                     Value = value,
                     Label = entryName + (entry.IsDirectory ? "/" : ""),
                     Description = displayPath,
+                    Trigger = "@",
                 });
             }
 

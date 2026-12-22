@@ -37,6 +37,7 @@ public sealed class Agent
         GetApiKey = options.GetApiKey;
         BeforeToolCall = options.BeforeToolCall;
         AfterToolCall = options.AfterToolCall;
+        MissingToolError = options.MissingToolError;
         FinishTurn = options.FinishTurn;
         PrepareRequest = options.PrepareRequest;
         PrepareNextTurn = options.PrepareNextTurn;
@@ -113,6 +114,9 @@ public sealed class Agent
     public Func<BeforeToolCallContext, CancellationToken, Task<BeforeToolCallResult?>>? BeforeToolCall { get; set; }
 
     public Func<AfterToolCallContext, CancellationToken, Task<AfterToolCallResult?>>? AfterToolCall { get; set; }
+
+    /// <summary>模型调用不存在的工具时的错误文本（上游 1.11.0 <c>Agent.missingToolError</c>）。</summary>
+    public Func<ToolCallContent, string?>? MissingToolError { get; set; }
 
     public Func<AgentTurnContext, CancellationToken, Task<AgentTurnDecision?>>? FinishTurn { get; set; }
 
@@ -323,6 +327,7 @@ public sealed class Agent
             GetApiKey = GetApiKey,
             BeforeToolCall = BeforeToolCall,
             AfterToolCall = AfterToolCall,
+            MissingToolError = MissingToolError,
             FinishTurn = FinishTurn,
             PrepareRequest = PrepareRequest,
             PrepareNextTurn = PrepareNextTurn,

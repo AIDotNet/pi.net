@@ -204,7 +204,7 @@ public static class ExtensionLoader
         IExtensionModuleLoader moduleLoader,
         CancellationToken cancellationToken)
     {
-        var resolvedPath = Paths.ResolvePath(extensionPath, cwd, new PathInputOptions(NormalizeUnicodeSpaces: true));
+        var resolvedPath = Paths.ResolvePath(extensionPath, cwd, new PathInputOptions(Trim: true));
 
         try
         {
@@ -463,7 +463,7 @@ public static class ExtensionLoader
         // 3. Explicitly configured paths.
         foreach (var path in configuredPaths)
         {
-            var resolved = Paths.ResolvePath(path, resolvedCwd, new PathInputOptions(NormalizeUnicodeSpaces: true));
+            var resolved = Paths.ResolvePath(path, resolvedCwd, new PathInputOptions(Trim: true));
             if (Directory.Exists(resolved))
             {
                 // Check for package.json with pi manifest or index.ts

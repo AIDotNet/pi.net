@@ -1037,7 +1037,7 @@ public sealed class DefaultResourceLoader
     private string ResolveExtensionLoadPath(string path) =>
         SourceInfos.IsSyntheticPath(path)
             ? path
-            : Paths.ResolvePath(path, _cwd, new PathInputOptions(NormalizeUnicodeSpaces: true));
+            : Paths.ResolvePath(path, _cwd, new PathInputOptions(Trim: true));
 
     /// <summary>
     /// Dedup key for extension paths. Port of the private <c>getExtensionPathKey</c> in

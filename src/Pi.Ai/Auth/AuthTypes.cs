@@ -78,6 +78,14 @@ public abstract record Credential
         /// <summary>Radius：授权范围字符串（原始 scope）。</summary>
         [JsonPropertyName("scope")]
         public string? Scope { get; set; }
+
+        /// <summary>
+        /// Radius：签发该凭据的网关 origin（上游 1.11.0 <c>gateway</c>）。登录与每次刷新时记录；
+        /// 刷新/请求认证/目录刷新在网关已变更时拒绝使用该凭据，要求重新登录。
+        /// 旧凭据无此字段时按原行为工作，并在下次刷新补齐。
+        /// </summary>
+        [JsonPropertyName("gateway")]
+        public string? Gateway { get; set; }
     }
 }
 

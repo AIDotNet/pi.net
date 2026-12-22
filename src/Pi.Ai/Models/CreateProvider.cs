@@ -35,6 +35,20 @@ public sealed record CreateProviderOptions
     /// <summary>按 <c>model.api</c> 分派的分类器实现。</summary>
     public IReadOnlyDictionary<string, ProviderClassifier>? Classifiers { get; init; }
 
+    /// <summary>
+    /// 该 provider 实现的各类型 API（上游 1.11.0 <c>chatApis</c>/<c>classifierApis</c>/<c>imageApis</c>）。
+    /// 未设置时由工厂从 <see cref="Api"/>/<see cref="ApiByApi"/>/<see cref="Images"/>/<see cref="Classifiers"/>
+    /// 的键推导；显式设置可声明「实现但当前未列出模型」的 API。
+    /// </summary>
+    public IReadOnlyList<string>? ChatApis { get; init; }
+
+    public IReadOnlyList<string>? ClassifierApis { get; init; }
+
+    public IReadOnlyList<string>? ImageApis { get; init; }
+
+    /// <summary>为当前账户推荐默认模型 id（上游 1.11.0 <c>getDefaultModelId</c>）。</summary>
+    public Func<string?>? GetDefaultModelId { get; init; }
+
     /// <summary>按凭据的 chat 模型可用性策略。对应 TS <c>filterModels</c>。</summary>
     public Func<IReadOnlyList<ModelSpec>, Credential?, IReadOnlyList<ModelSpec>>? FilterModels { get; init; }
 
@@ -113,6 +127,19 @@ public static class ProviderFactory
             => _input.Models.Where(model => model.Type == ModelType.Chat).ToList();
 
         public IReadOnlyList<ModelSpec> GetAllModels() => _input.Models;
+
+        // 上游 1.11.0：单 api 实现列出创建时 chat 模型的 API 集合；映射形式取 api 映射的键。
+        public IReadOnlyList<string>? ChatApis => _input.ChatApis
+            ?? (_single is not null
+                ? _input.Models.Where(model => model.Type == ModelType.Chat)
+                    .Select(model => model.Api).Distinct(StringComparer.Ordinal).ToList()
+                : _byApi?.Keys.ToList());
+
+        public IReadOnlyList<string>? ClassifierApis => _input.ClassifierApis ?? _classifiers?.Keys.ToList();
+
+        public IReadOnlyList<string>? ImageApis => _input.ImageApis ?? _images?.Keys.ToList();
+
+        public string? GetDefaultModelId() => _input.GetDefaultModelId?.Invoke();
 
         public IReadOnlyList<ModelSpec> FilterModels(IReadOnlyList<ModelSpec> models, Credential? credential)
             => _input.FilterModels?.Invoke(models, credential) ?? models;

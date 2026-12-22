@@ -57,6 +57,35 @@ public partial class AgentSession
     {
         _agent.BeforeToolCall = (context, _) => BeforeToolCallAsync(context, null);
         _agent.AfterToolCall = (context, _) => AfterToolCallAsync(context, null);
+        _agent.MissingToolError = toolCall => DirectCallError(toolCall.Name);
+    }
+
+    /// <summary>
+    /// 上游 1.11.0 <c>_directCallError</c>：活跃工具的 <c>directCallError</c> 钩子按顺序给出
+    /// 模型直呼本回合不存在工具时的错误文本；首个非 null 答案胜出。缺省回退到循环默认文本。
+    /// </summary>
+    private string? DirectCallError(string name)
+    {
+        IToolLoadout? loadout = null;
+        foreach (var toolName in GetActiveToolNames())
+        {
+            if (!_toolDefinitions.TryGetValue(toolName, out var entry)) continue;
+            var hook = entry.Definition.DirectCallError;
+            if (hook is null) continue;
+            try
+            {
+                loadout ??= BuildLoadoutForDirectCall(GetActiveToolNames(), _toolRegistry, _toolDefinitions);
+                var error = hook(name, loadout);
+                if (error is not null) return error;
+            }
+            catch (Exception error)
+            {
+                _extensionRunner.EmitError(new ExtensionError(
+                    entry.SourceInfo.Path, "direct_call_error", error.Message, error.StackTrace));
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

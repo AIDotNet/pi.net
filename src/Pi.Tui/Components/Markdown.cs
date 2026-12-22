@@ -60,6 +60,15 @@ public sealed class MarkdownTheme
 
     public Func<string, string?, string[]>? HighlightCode { get; init; }
 
+    /// <summary>
+    /// 把链接 href 映射为终端可打开的 URL（上游 1.11.0 <c>MarkdownTheme.resolveLink</c>）。
+    /// 返回 null 表示不可打开，链接退化为纯文本 + 目标。未设置时只接受 http/https/mailto/file。
+    /// </summary>
+    public Func<string, string?>? ResolveLink { get; init; }
+
+    /// <summary>即使链接可点击也在其后打印目标（上游 1.11.0 <c>MarkdownTheme.showLinkUrls</c>）。</summary>
+    public bool ShowLinkUrls { get; init; }
+
     /// <summary>Prefix applied to each rendered code block line (default: "  ").</summary>
     public string? CodeBlockIndent { get; init; }
 }
@@ -98,7 +107,7 @@ internal sealed record InlineStyleContext(Func<string, string> ApplyText, string
 /// builds a fresh lexer per call from those options, which is exactly what marked's
 /// <c>lexer()</c> does, so one shared options instance is safe here.
 /// </remarks>
-public sealed class Markdown : IComponent
+public sealed partial class Markdown : IComponent
 {
     private static readonly MarkedOptions ParserOptions = new()
     {
@@ -111,6 +120,13 @@ public sealed class Markdown : IComponent
     private static readonly Regex OrderedListMarkerRegex = new(@"^(?: {0,3})([0-9]{1,9}[.)])[ \t]+");
 
     private static readonly Regex UnorderedListMarkerRegex = new(@"^(?: {0,3})([-+*])(?:[ \t]+|(?=\r?\n|\z))");
+
+    /// <summary>上游 1.11.0 的默认链接判定：只保留终端可打开的 http/https/mailto/file URL。</summary>
+    [GeneratedRegex("^(https?|mailto|file):", RegexOptions.IgnoreCase)]
+    private static partial Regex OpenableUrlRegex();
+
+    private static string? DefaultLinkUrl(string href)
+        => OpenableUrlRegex().IsMatch(href) ? href : null;
 
     private readonly string _sentinel = "\u0000";
 
@@ -727,32 +743,26 @@ public sealed class Markdown : IComponent
 
                 case "link":
                 {
+                    // 上游 1.11.0：只有终端可打开的链接才呈现为可点击样式；相对路径等
+                    // 无法直接打开的 href 退化为纯文本 + 目标，不再给出「点了没反应」的承诺。
                     var linkText = RenderInlineTokens(token.Tokens ?? [], resolvedStyleContext);
-                    var styledLink = _theme.Link(_theme.Underline(linkText));
-                    if (TerminalImage.GetCapabilities().Hyperlinks)
+                    var href = token.Href ?? "";
+                    var url = _theme.ResolveLink?.Invoke(href) ?? DefaultLinkUrl(href);
+                    var clickable = url is not null && TerminalImage.GetCapabilities().Hyperlinks;
+                    var hrefForComparison = href.StartsWith("mailto:", StringComparison.Ordinal) ? href[7..] : href;
+                    var showTarget = (!clickable || _theme.ShowLinkUrls)
+                        && token.Text != href
+                        && token.Text != hrefForComparison;
+                    var target = showTarget ? _theme.LinkUrl($" ({href})") : "";
+                    if (url is null)
                     {
-                        // OSC 8: render as a clickable hyperlink. The URL is not printed inline,
-                        // so we always show only the link text regardless of whether it matches href.
-                        result += TerminalImage.Hyperlink(styledLink, token.Href ?? "") + stylePrefix;
-                    }
-                    else
-                    {
-                        // Fallback: print URL in parentheses when text differs from href.
-                        // Compare raw token.text (not styled) against href for the equality check.
-                        // For mailto: links strip the prefix (autolinked emails use text="foo@bar.com"
-                        // but href="mailto:foo@bar.com").
-                        var href = token.Href ?? "";
-                        var hrefForComparison = href.StartsWith("mailto:", StringComparison.Ordinal) ? href[7..] : href;
-                        if (token.Text == href || token.Text == hrefForComparison)
-                        {
-                            result += styledLink + stylePrefix;
-                        }
-                        else
-                        {
-                            result += styledLink + _theme.LinkUrl($" ({href})") + stylePrefix;
-                        }
+                        result += linkText + target + stylePrefix;
+                        break;
                     }
 
+                    var styledLink = _theme.Link(_theme.Underline(linkText));
+                    result += (clickable ? TerminalImage.Hyperlink(styledLink, url) : styledLink)
+                        + target + stylePrefix;
                     break;
                 }
 

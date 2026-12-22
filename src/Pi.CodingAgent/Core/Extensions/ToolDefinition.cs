@@ -387,6 +387,14 @@ public sealed record ToolDefinition
     /// </summary>
     public Func<IToolLoadout, ToolLoadoutChanges?>? PrepareLoadout { get; init; }
 
+    /// <summary>
+    /// 该工具处于活跃状态时，模型直接调用本回合不存在的工具所用的错误文本（上游 1.11.0
+    /// <c>ToolDefinition.directCallError</c>）。<paramref name="toolName"/> 是缺失工具名；
+    /// <paramref name="loadout"/> 是当前工具集。返回 null 时回退到循环默认的
+    /// <c>Tool &lt;name&gt; not found</c>。例如 codemode 用它提示「请从 codemode 脚本调用」。
+    /// </summary>
+    public Func<string, IToolLoadout, string?>? DirectCallError { get; init; }
+
     /// <summary>Per-tool execution mode override. Null means the default mode applies.</summary>
     public ToolExecutionMode? ExecutionMode { get; init; }
 

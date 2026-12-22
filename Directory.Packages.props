@@ -14,7 +14,7 @@
     <PackageVersion Include="Jint" Version="4.17.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.13" />
     <PackageVersion Include="SkiaSharp" Version="4.153.1" />
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
 
     <!-- net8.0 compatibility shim (see Directory.Build.props) -->
     <PackageVersion Include="System.Text.Json" Version="9.0.10" />

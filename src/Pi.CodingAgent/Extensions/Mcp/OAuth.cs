@@ -127,6 +127,12 @@ public sealed record McpAuthProviderOptions
 
     /// <summary>Receives the server's <c>WWW-Authenticate</c> challenge so sign-in can use its resource metadata URL and scope.</summary>
     public required Action<OAuthTypes.Challenge> OnChallenge { get; init; }
+
+    /// <summary>
+    /// 用于令牌过期前刷新的 HTTP 委托（上游 1.11.0 <c>fetch</c> 选项）。未设置时用共享客户端；
+    /// 传输有其他 fetch 时调用方应传入，避免仍走全局 fetch。
+    /// </summary>
+    public McpFetch? Fetch { get; init; }
 }
 
 /// <summary>Options of <see cref="McpOAuth.SignInServerAsync"/>. Port of the <c>signInMcpServer</c> options.</summary>
@@ -141,6 +147,12 @@ public sealed record McpSignInOptions
     public OAuthTypes.Challenge? Challenge { get; init; }
 
     public required IMcpSignInPrompt Prompt { get; init; }
+
+    /// <summary>
+    /// 登录期（发现、注册、code 交换、浏览器步骤前的刷新）使用的 HTTP 委托（上游 1.11.0 <c>fetch</c>）。
+    /// 用于请求必须从另一台机器发出的应用；未设置时用共享客户端。
+    /// </summary>
+    public McpFetch? Fetch { get; init; }
 }
 
 /// <summary>
@@ -594,7 +606,7 @@ public static class McpOAuth
             // Failures fall through: the request goes out with the old token and a 401 decides what happens.
             try
             {
-                await RefreshAsync(token, null, null, cancellationToken).ConfigureAwait(false);
+                await RefreshAsync(token, options.Fetch, null, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
@@ -634,7 +646,7 @@ public static class McpOAuth
             options.OnChallenge(challenge);
             // A refresh keeps the granted scope, so more scope needs a new sign-in.
             if (challenge.Error == "insufficient_scope") throw new McpOAuthAuthorizationRequiredError();
-            await RefreshAsync(context.Token, context.Fetch, challenge, cancellationToken).ConfigureAwait(false);
+            await RefreshAsync(context.Token, context.Fetch ?? options.Fetch, challenge, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>TS: <c>refreshing ??= store.withRefreshLock(...).finally(() =&gt; refreshing = undefined)</c>.</summary>
@@ -767,7 +779,7 @@ public static class McpOAuth
                     stepUp
                         ? OAuthFlow.StepUpScope(stored?.Tokens?.Scope, options.Challenge?.Scope)
                         : options.Challenge?.Scope),
-                Fetch = TimedFetch(),
+                Fetch = TimedFetch(options.Fetch),
             };
             // A refresh keeps the granted scope; a server asking for more needs the browser flow.
             var skipRefresh = stepUp;

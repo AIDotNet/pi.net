@@ -25,11 +25,13 @@ public sealed class ThinkingSelectorComponent : Container, IFocusable
         new Dictionary<ThinkingLevel, string>
         {
             [ThinkingLevel.Off] = "No reasoning",
-            [ThinkingLevel.Minimal] = "Very brief reasoning (~1k tokens)",
-            [ThinkingLevel.Low] = "Light reasoning (~2k tokens)",
-            [ThinkingLevel.Medium] = "Moderate reasoning (~8k tokens)",
-            [ThinkingLevel.High] = "Deep reasoning (~16k tokens)",
-            [ThinkingLevel.XHigh] = "Extra-high reasoning (~32k tokens)",
+            // 上游 1.11.0：档位描述不再标注 token 数——自适应模型用的是 effort 档位，
+            // 预算型模型 xhigh 也不一定是 32k，标注会误导。
+            [ThinkingLevel.Minimal] = "Very brief reasoning",
+            [ThinkingLevel.Low] = "Light reasoning",
+            [ThinkingLevel.Medium] = "Moderate reasoning",
+            [ThinkingLevel.High] = "Deep reasoning",
+            [ThinkingLevel.XHigh] = "Extra-high reasoning",
             [ThinkingLevel.Max] = "Maximum reasoning",
         };
 

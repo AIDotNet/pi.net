@@ -9,8 +9,9 @@ namespace Pi.Durable.Tools;
 /// 工具路径归一与宽松解析。对应 TS <c>tools/path-utils.ts</c>。
 /// </summary>
 /// <remarks>
-/// 归一化把各种 Unicode 空白（NBSP 等）折成普通空格，并剥掉前导的 <c>@</c>；
-/// 读取路径解析还会为「同一路径的多种等价写法」逐个探测存在性。
+/// 上游 1.11.0：写入路径按模型给出的原样解析，不再剥掉前导 <c>@</c>、
+/// 也不把 Unicode 空白折成普通空格；读取路径先查原样，再依次查 macOS 变体
+/// 与「Unicode 空格改普通空格」后的同等变体。
 /// </remarks>
 public static partial class ToolPaths
 {
@@ -29,39 +30,50 @@ public static partial class ToolPaths
     [GeneratedRegex("'")]
     private static partial Regex Apostrophe();
 
-    /// <summary>归一化工具路径：Unicode 空白折成普通空格，剥掉一个前导 <c>@</c>。</summary>
-    public static string NormalizeToolPath(string path)
-    {
-        var normalized = UnicodeSpaces().Replace(path, " ");
-        return normalized.StartsWith('@') ? normalized[1..] : normalized;
-    }
+    /// <summary>工具路径按原样返回（上游 1.11.0：保留 <c>@</c> 与 Unicode 空格）。</summary>
+    public static string NormalizeToolPath(string path) => path;
 
-    /// <summary>把工具路径解析为绝对路径（失败即抛出）。对应 TS <c>resolveToolPath</c>。</summary>
+    /// <summary>把工具路径解析为绝对路径（失败即抛出）。对应 TS <c>resolveWriteToolPath</c>。</summary>
     public static async Task<string> ResolveToolPathAsync(IExecutionEnv env, string path, Context context)
         => (await env.AbsolutePathAsync(NormalizeToolPath(path), context).ConfigureAwait(false)).GetOrThrow();
 
+    private static IEnumerable<string> MacOsVariants(string path)
+    {
+        var decomposed = path.Normalize(NormalizationForm.FormD);
+        yield return path;
+        yield return Meridiem().Replace(path, $" {NarrowNoBreakSpace}$1.");
+        yield return decomposed;
+        yield return Apostrophe().Replace(path, "\u2019");
+        yield return Apostrophe().Replace(decomposed, "\u2019");
+    }
+
+    /// <summary>对应 TS <c>forms</c>：原路径的 macOS 变体，紧接「Unicode 空格改普通空格」后的变体。</summary>
+    private static IEnumerable<string> Forms(string path)
+    {
+        var plain = UnicodeSpaces().Replace(path, " ");
+        foreach (var variant in MacOsVariants(path)) yield return variant;
+        if (plain != path)
+        {
+            foreach (var variant in MacOsVariants(plain)) yield return variant;
+        }
+    }
+
     /// <summary>
-    /// 读取路径的宽松解析：在若干等价写法中挑出实际存在的那一个，都不存在时返回原解析结果。
-    /// 对应 TS <c>resolveReadToolPath</c>（模型从 macOS 粘贴的路径常带窄空格或弯引号）。
+    /// 读取路径的宽松解析：先查原样，再依次查 macOS 变体与普通空格版本，命中第一个存在的写法。
+    /// 对应 TS <c>resolveReadToolPath</c>。
     /// </summary>
     public static async Task<string> ResolveReadToolPathAsync(IExecutionEnv env, string path, Context context)
     {
         var resolved = await ResolveToolPathAsync(env, path, context).ConfigureAwait(false);
-        var variants = new List<string>
+        var writtenExists = await env.ExistsAsync(resolved, context).ConfigureAwait(false);
+        if (writtenExists.GetOrThrow()) return resolved;
+        var seen = new HashSet<string>(StringComparer.Ordinal) { resolved };
+        foreach (var spelling in Forms(path))
         {
-            resolved,
-            Meridiem().Replace(resolved, $" {NarrowNoBreakSpace}$1."),
-            resolved.Normalize(NormalizationForm.FormD),
-            Apostrophe().Replace(resolved, "\u2019"),
-            Apostrophe().Replace(resolved.Normalize(NormalizationForm.FormD), "\u2019"),
-        };
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var variant in variants)
-        {
-            if (!seen.Add(variant)) continue;
-            var exists = await env.ExistsAsync(variant, context).ConfigureAwait(false);
-            if (exists.GetOrThrow()) return variant;
+            var candidate = await ResolveToolPathAsync(env, spelling, context).ConfigureAwait(false);
+            if (!seen.Add(candidate)) continue;
+            var exists = await env.ExistsAsync(candidate, context).ConfigureAwait(false);
+            if (exists.GetOrThrow()) return candidate;
         }
 
         return resolved;

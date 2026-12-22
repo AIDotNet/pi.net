@@ -49,6 +49,24 @@ public interface IProvider
     IReadOnlyList<ModelSpec> GetAllModels() => GetModels();
 
     /// <summary>
+    /// 该 provider 实现的 chat API 集合（上游 1.11.0 <c>Provider.chatApis</c>）。即使尚未列出模型，
+    /// 路由也据此判定 provider 能否处理某 API；未设置时退化为「按已列出的模型判定」。
+    /// </summary>
+    IReadOnlyList<string>? ChatApis => null;
+
+    /// <summary>该 provider 实现的分类器 API 集合（上游 1.11.0 <c>Provider.classifierApis</c>）。</summary>
+    IReadOnlyList<string>? ClassifierApis => null;
+
+    /// <summary>该 provider 实现的图片 API 集合（上游 1.11.0 <c>Provider.imageApis</c>）。</summary>
+    IReadOnlyList<string>? ImageApis => null;
+
+    /// <summary>
+    /// 为当前账户推荐默认模型 id（上游 1.11.0 <c>Provider.getDefaultModelId</c>）。动态 provider
+    /// 可在目录刷新后更新推荐。未设置时由宿主按静态优先级挑选。
+    /// </summary>
+    string? GetDefaultModelId() => null;
+
+    /// <summary>
     /// 动态 provider 的目录刷新实现。返回 null 表示静态 provider——对应 TS 可选成员
     /// <c>refreshModels</c> 的「缺失」语义：<c>Models.refresh()</c> 会跳过它。
     /// 实现须保留失败前的列表、经 <c>context.publish()</c> 发布持久化与同步状态改动，

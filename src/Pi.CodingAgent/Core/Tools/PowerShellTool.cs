@@ -127,8 +127,21 @@ public static class PowerShellTool
             string command,
             string cwd,
             ShellExecOptions options,
-            CancellationToken cancellationToken) =>
-            inner.ExecAsync(BuildCommand(command, resolveShellBasename()), cwd, options, cancellationToken);
+            CancellationToken cancellationToken)
+        {
+            // 上游 1.11.0：默认关闭 PowerShell 7 的启动遥测（约省 25 ms），环境已显式设置时不覆盖。
+            var env = options.Env is null
+                ? new Dictionary<string, string?>(StringComparer.Ordinal)
+                : new Dictionary<string, string?>(options.Env, StringComparer.Ordinal);
+            if (!env.Keys.Any(key => string.Equals(key, "POWERSHELL_TELEMETRY_OPTOUT",
+                    StringComparison.OrdinalIgnoreCase)))
+            {
+                env["POWERSHELL_TELEMETRY_OPTOUT"] = "1";
+            }
+
+            return inner.ExecAsync(BuildCommand(command, resolveShellBasename()), cwd,
+                options with { Env = env }, cancellationToken);
+        }
     }
 }
 

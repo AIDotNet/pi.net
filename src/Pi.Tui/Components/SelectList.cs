@@ -10,6 +10,9 @@ public sealed record SelectItem
     public required string Label { get; init; }
 
     public string? Description { get; init; }
+
+    /// <summary>仅用于打开补全的前导字符（如 <c>@</c>），应用补全时从文本中移除。</summary>
+    public string? Trigger { get; init; }
 }
 
 /// <summary>

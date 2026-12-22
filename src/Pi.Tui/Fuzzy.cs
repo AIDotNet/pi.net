@@ -17,6 +17,10 @@ public static partial class Fuzzy
     [GeneratedRegex(@"[\s\-_./:]")]
     private static partial Regex WordBoundaryRegex();
 
+    /// <summary>上游 1.11.0：查询词前导的至少两个字母或数字的连续段（如 <c>opus55</c> 的 <c>opus</c>）。</summary>
+    [GeneratedRegex(@"^(?:[a-z]{2,}|[0-9]{2,})")]
+    private static partial Regex AnchorRegex();
+
     /// <summary>
     /// JS <c>/[\s/]+/</c>. The character class is spelled out because .NET's <c>\s</c> is a
     /// different set from JavaScript's (it includes U+0085 and excludes U+FEFF).
@@ -78,37 +82,39 @@ public static partial class Fuzzy
                 return new FuzzyMatch(false, 0);
             }
 
+            bool AlignFrom(int start, List<int> target)
+            {
+                var next = start;
+                foreach (var ch in normalizedQuery)
+                {
+                    var i = textLower.IndexOf(ch, next);
+                    if (i == -1) return false;
+                    target.Add(i);
+                    next = i + 1;
+                }
+                return true;
+            }
+
             // 贪心对齐：每个 query 字符取上一个命中之后的首次出现。
             var positions = new List<int>(normalizedQuery.Length);
-            var lastMatchIndex = -1;
-            for (var queryIndex = 0; queryIndex < normalizedQuery.Length; queryIndex++)
+            if (!AlignFrom(0, positions))
             {
-                var i = textLower.IndexOf(normalizedQuery[queryIndex], lastMatchIndex + 1);
-                if (i == -1)
-                {
-                    return new FuzzyMatch(false, 0);
-                }
-
-                positions.Add(i);
-                lastMatchIndex = i;
+                return new FuzzyMatch(false, 0);
             }
 
             var score = ScorePositions(textLower, positions);
 
-            // 贪心对齐可能把 query 撒在更早的无关片段上——例如 "opus" 命中
-            // "openrouter openrouter/anthropic/claude-opus-4.1" 时，o/p/u 取自 "openrouter"。
-            // 因此对每段**连续出现**也计分，取最优（TS <c>8c03fef4d</c>）。
-            var contiguous = new int[positions.Count];
-            for (var start = textLower.IndexOf(normalizedQuery, StringComparison.Ordinal);
+            // 上游 1.11.0：从查询前导字母/数字段（anchor）的每次出现重新贪心对齐并取最优分，
+            // 解决 "opus55" 把 o/p 取自 "anthropic"、u 取自 "claude" 而误排 Sonnet 5.5 的问题。
+            var anchor = AnchorRegex().Match(normalizedQuery).Value;
+            if (anchor.Length == 0) anchor = normalizedQuery;
+            for (var start = textLower.IndexOf(anchor, positions[0] + 1, StringComparison.Ordinal);
                  start != -1;
-                 start = textLower.IndexOf(normalizedQuery, start + 1, StringComparison.Ordinal))
+                 start = textLower.IndexOf(anchor, start + 1, StringComparison.Ordinal))
             {
-                for (var k = 0; k < contiguous.Length; k++)
-                {
-                    contiguous[k] = start + k;
-                }
-
-                score = Math.Min(score, ScorePositions(textLower, contiguous));
+                positions.Clear();
+                if (!AlignFrom(start, positions)) break;
+                score = Math.Min(score, ScorePositions(textLower, positions));
             }
 
             if (normalizedQuery == textLower)
@@ -120,11 +126,8 @@ public static partial class Fuzzy
         }
 
         var primary = MatchQuery(queryLower);
-        if (primary.Matches)
-        {
-            return primary;
-        }
-
+        // 上游 1.11.0：主查询命中时也尝试调换后的字母/数字顺序（"55opus" 作为 "opus55"），
+        // 只要调换得分更好（含 +5 偏好）就采用。
         var alphaNumeric = AlphaNumericRegex().Match(queryLower);
         var numericAlpha = NumericAlphaRegex().Match(queryLower);
         string swappedQuery;
@@ -138,11 +141,6 @@ public static partial class Fuzzy
         }
         else
         {
-            swappedQuery = "";
-        }
-
-        if (swappedQuery.Length == 0)
-        {
             return primary;
         }
 
@@ -152,7 +150,13 @@ public static partial class Fuzzy
             return primary;
         }
 
-        return new FuzzyMatch(true, swapped.Score + 5);
+        var swappedScore = swapped.Score + 5;
+        if (primary.Matches && primary.Score <= swappedScore)
+        {
+            return primary;
+        }
+
+        return new FuzzyMatch(true, swappedScore);
     }
 
     /// <summary>

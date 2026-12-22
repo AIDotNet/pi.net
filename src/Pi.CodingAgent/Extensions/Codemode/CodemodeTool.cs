@@ -198,7 +198,7 @@ public static partial class CodemodeToolApi
         NodePath.Join(Config.GetDocsPath(), "codemode.md");
 
     private const string DescriptionIntro = """
-        Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a QuickJS sandbox: top-level `await` and `return` work. No Node, file system, network, or timers.
+        Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a QuickJS sandbox: top-level `await` and `return` work. The sandbox is plain JavaScript without Node or browser APIs (no `process`, `require`, `fs`, `fetch` or timers): reach files, commands and the network through tools.
         - `await tools.<name>({ ...args })` resolves to a string, or an object if the tool's declaration says so, and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled.
         - Optional first line: `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`
         """;
@@ -632,6 +632,15 @@ public static partial class CodemodeToolApi
             // Scripts must not start other scripts.
             Exposure = ToolExposure.ModelOnly,
             PrepareLoadout = loadout => PrepareCodemodeLoadout(loadout, options),
+            // 上游 1.11.0：模型直呼仅脚本可用的工具时给出可操作的错误文本，而不是
+            // "Tool X not found"，让模型知道应从 codemode 脚本调用。
+            DirectCallError = (name, loadout) =>
+                loadout.Declared.Any(tool => tool.Name == name)
+                || !loadout.Callable.Any(tool => tool.Name == name)
+                    ? null
+                    : $"Tool {name} is not available as a direct tool call: call it from a "
+                        + $"{CodemodeToolName} script, as `await tools."
+                        + $"{CodemodeIdentifiers.ToCodemodeIdentifier(name)}(args)`",
             // 上游 d3a56cf94：脚本会等待 pending 命名空间里的工具，静态源码分析无法再
             // 可靠判断它触达哪些工具，因此 codemode 不再声明 reachesTools（返回空）。
             ReachesTools = _ => ToolReach.Of([]),

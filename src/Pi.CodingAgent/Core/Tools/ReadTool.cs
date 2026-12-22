@@ -245,11 +245,12 @@ public static class ReadTool
                     if (processed is not ProcessImageResult.Ok ok)
                     {
                         content = [new TextContent(
-                            $"Read image file [{mimeType}]\n{(processed as ProcessImageResult.Fail)?.Message}")];
+                            $"Read image file {path} [{mimeType}]\n{(processed as ProcessImageResult.Fail)?.Message}")];
                     }
                     else
                     {
-                        var textNote = $"Read image file [{ok.MimeType}]";
+                        // 上游 1.11.0：图片结果里带上文件名，多次读图后模型能分清哪张来自哪个文件。
+                        var textNote = $"Read image file {path} [{ok.MimeType}]";
                         if (ok.Hints.Count > 0)
                         {
                             textNote += $"\n{string.Join("\n", ok.Hints)}";

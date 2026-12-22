@@ -60,7 +60,8 @@ public class ModelCatalogTests
         // Individual 补 deepseek-v4.1-flash/1017 与 qwen4-max-preview（+6）→ 1740。
         // v1.9.0 审计补漏：Ant Ling 退役 Ling/Ring 2.6（-3）与 Together 弃用模型（-2）。
         // 1.10.0 补入 GPT-6.3 Astra（openai/azure/openai-codex 三条）→ 1748。
-        Assert.Equal(1748, total);
+        // 1.11.0 补入 Claude Opus/Sonnet 5.6、Gemini Helium（+3）→ 1751。
+        Assert.Equal(1751, total);
     }
 
     /// <summary>
@@ -94,7 +95,8 @@ public class ModelCatalogTests
         // 其余 provider 净增 12。总量反而涨了 2——image / classifier 桶加得更多。
         // 1.5.2 新增 12 个 chat 模型 → 1610；未发布批 +10 → 1620。
         // v1.9.0 审计补漏同上（-5 chat 条目）；1.10.0 GPT-6.3 Astra +3 → 1615。
-        Assert.Equal(1615, total);
+        // 1.11.0 Claude Opus/Sonnet 5.6 两条（google-ai-ultra 不在内建 provider 列表）→ 1617。
+        Assert.Equal(1617, total);
     }
 
     /// <summary>

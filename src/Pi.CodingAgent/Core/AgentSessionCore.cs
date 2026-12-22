@@ -524,6 +524,41 @@ public partial class AgentSession
     /// <see cref="GetPromptGuidelines"/> 取的是**归一化后**的准则（TS 读 <c>_toolPromptGuidelines</c>，
     /// 而不是 <c>definition.promptGuidelines</c> 原值）——两者在 trim / 去重 / 丢空上有差别。
     /// </remarks>
+    /// <summary>
+    /// 从当前注册表/定义表构造一个只读的 <see cref="IToolLoadout"/> 视图，供
+    /// <c>directCallError</c> 等钩子按需读取。上游 1.11.0 的 <c>_toolLoadout</c>。
+    /// </summary>
+    internal static IToolLoadout BuildLoadoutForDirectCall(
+        IReadOnlyList<string> activeNames,
+        IReadOnlyDictionary<string, AgentTool> registry,
+        IReadOnlyDictionary<string, ToolDefinitionEntry> definitions)
+    {
+        var active = activeNames.ToHashSet(StringComparer.Ordinal);
+        var promptGuidelines = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var entry in definitions.Values)
+        {
+            var normalized = NormalizePromptGuidelines(entry.Definition.PromptGuidelines);
+            if (normalized.Count > 0) promptGuidelines[entry.Definition.Name] = normalized;
+        }
+
+        var declared = new List<AgentTool>();
+        foreach (var name in activeNames)
+        {
+            if (registry.TryGetValue(name, out var tool)
+                && GetToolExposure(definitions, name) != ToolExposure.Hidden)
+            {
+                declared.Add(tool);
+            }
+        }
+
+        return new LoadoutView(
+            declared,
+            BuildCallableTools(registry, definitions, active),
+            [.. registry.Values],
+            definitions,
+            promptGuidelines);
+    }
+
     private sealed class LoadoutView(
         IReadOnlyList<AgentTool> declared,
         IReadOnlyList<AgentTool> callable,

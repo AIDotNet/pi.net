@@ -295,6 +295,8 @@ public static class ModelResolver
         new("radius", "deepseek-v4.1-flash"),
         new("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
         new("deepseek", "deepseek-v4-pro"),
+        // 上游 1.11.0：Google AI Ultra 默认模型改为 Gemini Helium。
+        new("google-ai-ultra", "gemini-helium"),
         new("google", "gemini-4-argon"),
         new("google-vertex", "gemini-4-argon"),
         new("github-copilot", "gpt-6.1-sol"),

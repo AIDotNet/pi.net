@@ -419,6 +419,17 @@ public class Editor : IEditorComponent, IFocusable
     private SelectList? _autocompleteList;
     private AutocompleteStateKind? _autocompleteState;
     private string _autocompletePrefix = "";
+
+    /// <summary>
+    /// 上游 1.11.0 <c>RemovedTrigger</c>：应用补全时从文本中移除的前导字符（如 <c>@</c>）及其位置，
+    /// 仅在光标仍位于插入的 token 中时由 <see cref="CompletionView"/> 回写给 provider，
+    /// 使目录补全后能继续在目录内补全。
+    /// </summary>
+    private sealed record RemovedTrigger(
+        string Trigger, int Line, int Col, string Before, string Inserted);
+
+    private RemovedTrigger? _removedTrigger;
+
     private int _autocompleteMaxVisible = 5;
     private CancellationTokenSource? _autocompleteAbort;
     private CancellationTokenSource? _autocompleteDebounceTimer;
@@ -722,6 +733,7 @@ public class Editor : IEditorComponent, IFocusable
     public void SetAutocompleteProvider(IAutocompleteProvider provider)
     {
         CancelAutocomplete();
+        _removedTrigger = null;
         _autocompleteProvider = provider;
         SetAutocompleteTriggerCharacters(provider.TriggerCharacters ?? []);
     }
@@ -1083,17 +1095,7 @@ public class Editor : IEditorComponent, IFocusable
                 var selected = _autocompleteList.GetSelectedItem();
                 if (selected is not null && _autocompleteProvider is not null)
                 {
-                    PushUndoSnapshot();
-                    _lastAction = LastAction.None;
-                    var result = _autocompleteProvider.ApplyCompletion(
-                        [.. _state.Lines],
-                        _state.CursorLine,
-                        _state.CursorCol,
-                        ToAutocompleteItem(selected),
-                        _autocompletePrefix);
-                    _state.Lines = [.. result.Lines];
-                    _state.CursorLine = result.CursorLine;
-                    SetCursorCol(result.CursorCol);
+                    ApplyAutocompleteItem(ToAutocompleteItem(selected), _autocompletePrefix);
                     CancelAutocomplete();
                     OnChange?.Invoke(GetText());
                 }
@@ -1735,6 +1737,7 @@ public class Editor : IEditorComponent, IFocusable
     private void SubmitValue()
     {
         CancelAutocomplete();
+        _removedTrigger = null;
         var result = JsString.Trim(ExpandPasteMarkers(string.Join("\n", _state.Lines)));
 
         _state = new EditorState { Lines = [""], CursorLine = 0, CursorCol = 0 };
@@ -2505,6 +2508,8 @@ public class Editor : IEditorComponent, IFocusable
             return;
         }
 
+        _removedTrigger = null;
+
         _state = CloneState(snapshot.State);
         _pastes = new Dictionary<int, string>(snapshot.Pastes);
         _pasteCounter = snapshot.PasteCounter;
@@ -2651,6 +2656,8 @@ public class Editor : IEditorComponent, IFocusable
     /// <summary>Internal SetText that does not reset history state - used by <see cref="NavigateHistory"/>.</summary>
     private void SetTextInternal(string text, CursorPlacement cursorPlacement = CursorPlacement.End)
     {
+        // 替换文本并非来自移除 trigger 的那次补全（上游 1.11.0 removedTrigger）。
+        _removedTrigger = null;
         var lines = text.Split('\n');
         _state.Lines = [.. lines];
         _state.CursorLine = cursorPlacement == CursorPlacement.Start ? 0 : _state.Lines.Count - 1;
@@ -2729,6 +2736,7 @@ public class Editor : IEditorComponent, IFocusable
                 Value = item.Value,
                 Label = item.Label,
                 Description = item.Description,
+                Trigger = item.Trigger,
             }),
             _autocompleteMaxVisible,
             _theme.SelectList,
@@ -2741,17 +2749,7 @@ public class Editor : IEditorComponent, IFocusable
                 return;
             }
 
-            PushUndoSnapshot();
-            _lastAction = LastAction.None;
-            var result = _autocompleteProvider.ApplyCompletion(
-                [.. _state.Lines],
-                _state.CursorLine,
-                _state.CursorCol,
-                ToAutocompleteItem(selected),
-                _autocompletePrefix);
-            _state.Lines = [.. result.Lines];
-            _state.CursorLine = result.CursorLine;
-            SetCursorCol(result.CursorCol);
+            ApplyAutocompleteItem(ToAutocompleteItem(selected), _autocompletePrefix);
             CancelAutocomplete();
             OnChange?.Invoke(GetText());
         };
@@ -2764,6 +2762,7 @@ public class Editor : IEditorComponent, IFocusable
         Value = item.Value,
         Label = item.Label,
         Description = item.Description,
+        Trigger = item.Trigger,
     };
 
     private void TryTriggerAutocomplete(bool explicitTab = false) =>
@@ -2975,10 +2974,11 @@ public class Editor : IEditorComponent, IFocusable
         // T25: the TS provider is an `async` function, so awaiting its promise always defers one
         // microtask even when it resolves immediately. Mirror that so the menu/apply step is not
         // observable synchronously.
+        var view = CompletionView();
         var suggestionsTask = _autocompleteProvider.GetSuggestionsAsync(
-            [.. _state.Lines],
+            view.Lines,
             _state.CursorLine,
-            _state.CursorCol,
+            view.CursorCol,
             new AutocompleteRequest(controller.Token, options.Force));
         await JsAwaitAsync(suggestionsTask).ConfigureAwait(false);
         var suggestions = await suggestionsTask.ConfigureAwait(false);
@@ -2999,18 +2999,7 @@ public class Editor : IEditorComponent, IFocusable
 
         if (options.Force && options.ExplicitTab && suggestions.Items.Count == 1)
         {
-            var item = suggestions.Items[0];
-            PushUndoSnapshot();
-            _lastAction = LastAction.None;
-            var result = _autocompleteProvider.ApplyCompletion(
-                [.. _state.Lines],
-                _state.CursorLine,
-                _state.CursorCol,
-                item,
-                suggestions.Prefix);
-            _state.Lines = [.. result.Lines];
-            _state.CursorLine = result.CursorLine;
-            SetCursorCol(result.CursorCol);
+            ApplyAutocompleteItem(suggestions.Items[0], suggestions.Prefix);
             OnChange?.Invoke(GetText());
             Tui.RequestRender();
             return;
@@ -3083,22 +3072,103 @@ public class Editor : IEditorComponent, IFocusable
         var beforeCursor = JsString.Slice(LineAt(_state.Lines, _state.CursorLine), 0, _state.CursorCol);
         var submitsCommand = _autocompletePrefix.StartsWith('/')
             && IsInSlashCommandNameContext(beforeCursor);
-        PushUndoSnapshot();
-        _lastAction = LastAction.None;
-        var result = _autocompleteProvider.ApplyCompletion(
-            [.. _state.Lines],
-            _state.CursorLine,
-            _state.CursorCol,
-            ToAutocompleteItem(selected),
-            _autocompletePrefix);
-        _state.Lines = [.. result.Lines];
-        _state.CursorLine = result.CursorLine;
-        SetCursorCol(result.CursorCol);
+        ApplyAutocompleteItem(ToAutocompleteItem(selected), _autocompletePrefix);
         CancelAutocomplete();
 
         if (submitsCommand) return true; // fall through to submit
         OnChange?.Invoke(GetText());
         return false;
+    }
+
+    /// <summary>
+    /// 上游 1.11.0 <c>completionView</c>：若光标仍在已移除 trigger 的 token 中，
+    /// 把 trigger 放回传给 provider 的行里，使目录补全后能继续补全；否则返回编辑器自身文本。
+    /// </summary>
+    private (string[] Lines, int CursorCol, RemovedTrigger? Trigger) CompletionView()
+    {
+        string[] lines = [.. _state.Lines];
+        var cursorLine = _state.CursorLine;
+        var cursorCol = _state.CursorCol;
+        var trigger = _removedTrigger;
+        if (trigger is null) return (lines, cursorCol, null);
+
+        var line = LineAt(lines, cursorLine);
+        var token = JsString.Slice(line, trigger.Col, cursorCol);
+        if (trigger.Line != cursorLine
+            || cursorCol < trigger.Col
+            || !line.StartsWith(trigger.Before, StringComparison.Ordinal)
+            || !token.StartsWith(trigger.Inserted, StringComparison.Ordinal)
+            || !IsRemovedTriggerToken(token))
+        {
+            _removedTrigger = null;
+            return (lines, cursorCol, null);
+        }
+
+        lines[cursorLine] = trigger.Before + trigger.Trigger + JsString.Slice(line, trigger.Col);
+        return (lines, cursorCol + trigger.Trigger.Length, trigger);
+    }
+
+    private static bool IsRemovedTriggerToken(string token)
+        => (token.StartsWith('"') && token.IndexOf('"', 1) == -1)
+           || !CombinedAutocompleteProvider.ContainsSeparator(token);
+
+    /// <summary>
+    /// 上游 1.11.0 <c>insertCompletion</c>：在 completionView 上应用补全，再把结果映射回编辑器文本：
+    /// view 放回的 trigger 若仍在替换区间之前则移除；item 自身的 trigger 移除并记住，
+    /// 使文本保存纯路径而补全仍可继续（completionView），例如进入刚接受的目录。
+    /// </summary>
+    private void ApplyAutocompleteItem(AutocompleteItem item, string prefix)
+    {
+        if (_autocompleteProvider is null) return;
+        PushUndoSnapshot();
+        _lastAction = LastAction.None;
+        var view = CompletionView();
+        var cursorLine = _state.CursorLine;
+        var result = _autocompleteProvider.ApplyCompletion(
+            view.Lines, cursorLine, view.CursorCol, item, prefix);
+        _state.Lines = [.. result.Lines];
+        _state.CursorLine = result.CursorLine;
+        SetCursorCol(result.CursorCol);
+        _removedTrigger = null;
+
+        var start = view.CursorCol - prefix.Length;
+        var line = LineAt(_state.Lines, cursorLine);
+        var cursorCol = _state.CursorCol;
+        if (result.CursorLine != cursorLine
+            || start < 0
+            || !line.StartsWith(JsString.Slice(view.Lines[cursorLine], 0, start), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // view 放回的 trigger 仍在替换区间之前：它是编辑器自己的，需要从 provider 的结果中再移除。
+        if (view.Trigger is { } shown && shown.Col < start)
+        {
+            line = line.Remove(shown.Col, shown.Trigger.Length);
+            start -= shown.Trigger.Length;
+            cursorCol -= shown.Trigger.Length;
+        }
+
+        var trigger = item.Trigger;
+        if (!string.IsNullOrEmpty(trigger)
+            && item.Value.StartsWith(trigger, StringComparison.Ordinal)
+            && JsString.Slice(line, start).StartsWith(trigger, StringComparison.Ordinal)
+            && cursorCol >= start + trigger.Length)
+        {
+            line = line.Remove(start, trigger.Length);
+            cursorCol -= trigger.Length;
+            // 不含文件后的空格，因此退格回到插入内容中时仍能继续补全。
+            var insertedEnd = Math.Min(cursorCol, start + item.Value.Length - trigger.Length);
+            _removedTrigger = new RemovedTrigger(
+                trigger,
+                cursorLine,
+                start,
+                JsString.Slice(line, 0, start),
+                JsString.Slice(line, start, insertedEnd));
+        }
+
+        _state.Lines[cursorLine] = line;
+        SetCursorCol(cursorCol);
     }
 
     private void CancelAutocomplete()

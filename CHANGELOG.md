@@ -3,6 +3,34 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [1.11.0] - 2026-12-22
+
+跟随上游 `pi` v1.11.0（`7682aa7ad`，2026-12-21）的 published 变更逐条迁移，
+180 条发布说明逐条处置见 `docs/upstream-1.11.0-delta.md` 与 `docs/v1.11.0-disposition.md`
+（34 已移植 / 146 ➖ 不适用：chord 有意收窄、pi-env 守护进程/CLI、TS TUI 纯性能、
+Node/p4 宿主与端口无对应消费方的编排结构）。
+
+- **agent / ai**：`AgentLoopConfig.missingToolError`（含 `Agent` 与 `runToolCall`）；`Models.MergeHeaders`
+  导出；`AuthPrompt.Select.Default`；`Credential.OAuth.Gateway`；`ModelsStoreEntry.Source`；
+  `IProvider.ChatApis/ClassifierApis/ImageApis/GetDefaultModelId`；`CheckProviderAuthAsync` 不刷新 OAuth；
+  新增 Claude Opus/Sonnet 5.6、Gemini Helium（Google AI Ultra 默认）、Cloudflare Clef 2（32 图），
+  修正 Clef 各模型图片上限与 `gemini-flash-latest` 价格/档位；`YamlDotNet` 升级至 18.1.2 修复
+  GHSA-r5w3-c3gf-w53h（NU1903）。
+- **coding-agent / codemode**：`ToolDefinition.DirectCallError` 与会话接线，codemode 直呼仅脚本可用工具
+  时给出可操作文案；codemode 描述显式列出无 Node/浏览器 API；`ModelRuntime.DisposeAsync()`；
+  PowerShell 工具注入 `POWERSHELL_TELEMETRY_OPTOUT=1`；`read` 图片结果带文件名；思考档位选择器去掉
+  token 数；扩展/资源路径与文件工具保留前导 `@` 和 Unicode 空格（原样优先 + 变体回退）。
+- **tui**：`AutocompleteItem.Trigger` 与 `@` 文件补全插入纯路径；`MarkdownTheme.ResolveLink/ShowLinkUrls`
+  与非 URL 链接退化为纯文本 + 目标；`Fuzzy` 前导锚点对齐与调换查询择优。
+- **mcp**：`McpSignInOptions.Fetch` 与 `McpAuthProviderOptions.Fetch` 透传自定义 HTTP 委托。
+- 版本三处（Directory.Build.props / Assets/package.json / CLI `--version`）对齐 `1.11.0`。
+- verified：`dotnet restore Pi.slnx` + `dotnet build Pi.slnx -c Release` 零警告零错误；
+  `scripts/gate-tests.sh Release` 在 net8.0/net9.0/net10.0/net11.0 四套目标上 11 个门禁工程全绿；
+  `Pi.Tui.Tests` 24006/24006；`Pi.Env.Tests` 50 通过 3 跳过 2 项本地旧守护进程/文件权限环境限制
+  （`unknown operation pty` 源于 2026-10-20 的本地 `pi-env` 参考守护进程，非本轮回归）；
+  `pi --version` = `1.11.0`；Native AOT（net10.0 与 net8.0，win-x64）publish + `verify-aot.sh`
+  52/52 JIT/AOT 对拍全通过。
+
 ## [Unreleased]
 
 性能与工程规范优化（语义不变，对照上游 `pi` v1.10.0）：

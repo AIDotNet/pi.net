@@ -45,6 +45,9 @@ public sealed class AgentOptions
     /// <summary>工具执行后覆盖钩子。</summary>
     public Func<AfterToolCallContext, CancellationToken, Task<AfterToolCallResult?>>? AfterToolCall { get; init; }
 
+    /// <summary>模型调用不存在的工具时的错误文本（上游 1.11.0 <c>AgentOptions.missingToolError</c>）。</summary>
+    public Func<ToolCallContent, string?>? MissingToolError { get; init; }
+
     /// <summary>回合完成后的调度钩子。</summary>
     public Func<AgentTurnContext, CancellationToken, Task<AgentTurnDecision?>>? FinishTurn { get; init; }
 

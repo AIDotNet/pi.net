@@ -21,6 +21,13 @@ public sealed record ModelsStoreEntry
 
     /// <summary>远端目录 ETag（原样保存含引号，回传时作为 If-None-Match）。</summary>
     public string? Etag { get; init; }
+
+    /// <summary>
+    /// 该目录的来源（上游 1.11.0 <c>ModelsStoreEntry.source</c>）：provider 抓取持久化目录的出处，
+    /// 适用于来源会在不同运行间变化的 provider（Radius 存其网关 origin）。存储原样保留。
+    /// </summary>
+    [JsonPropertyName("source")]
+    public string? Source { get; init; }
 }
 
 /// <summary>ModelsStore 操作选项。对应 TS <c>ModelsStoreOperationOptions</c>。</summary>

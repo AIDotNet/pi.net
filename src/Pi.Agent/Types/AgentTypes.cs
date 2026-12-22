@@ -240,6 +240,12 @@ public sealed record AgentLoopConfig
     /// <summary>工具执行模式；默认 Parallel（与 TS 默认一致）。</summary>
     public ToolExecutionMode ToolExecution { get; init; } = ToolExecutionMode.Parallel;
 
+    /// <summary>
+    /// 模型调用了循环中不存在的工具时的错误文本（上游 1.11.0 <c>AgentLoopConfig.missingToolError</c>）。
+    /// 返回 null 时回退到默认的 <c>Tool &lt;name&gt; not found</c>。应用可用它说明该工具在哪里可用。
+    /// </summary>
+    public Func<ToolCallContent, string?>? MissingToolError { get; init; }
+
     /// <summary>工具调用前钩子（参数验证后调用；Block=true 阻止执行）。</summary>
     public Func<BeforeToolCallContext, CancellationToken, Task<BeforeToolCallResult?>>? BeforeToolCall { get; init; }
 
