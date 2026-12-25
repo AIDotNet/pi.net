@@ -8,6 +8,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Pi.CodingAgent.Utils;
+using Pi.Tui;
 
 namespace Pi.CodingAgent.Modes.Interactive;
 
@@ -53,13 +54,38 @@ public static class ExternalEditor
         set => _spawnOverride = value;
     }
 
+    /// <summary>
+    /// 启动外部编辑器前暂停 TUI。常规模式直接 <c>Stop()</c>；全屏模式先保留屏幕退出 alt-screen，
+    /// 再借 <see cref="TuiMainScreen"/> 将完整转录渲染到终端回滚区，避免退出全屏后用户看不到对话内容
+    /// （上游 1.11.0 <c>stopForExternalEditor</c>）。
+    /// </summary>
+    public static void StopForExternalEditor(ITui tui)
+    {
+        if (tui.Mode == TuiMode.Regular)
+        {
+            tui.Stop();
+            return;
+        }
+
+        tui.Stop(new TuiStopOptions { PreserveScreen = true });
+        var transcript = new TuiMainScreen(tui.Terminal, tui.GetShowHardwareCursor());
+        foreach (var child in tui.Children)
+        {
+            transcript.AddChild(child);
+        }
+
+        transcript.RenderNow(true);
+        transcript.Stop();
+    }
+
     /// <summary>Port of <c>editInExternalEditor</c>.</summary>
     public static async Task<ExternalEditorResult> EditInExternalEditorAsync(ExternalEditorOptions options)
     {
-        var directory = Directory.CreateTempSubdirectory("pi-editor-");
-        var filePath = Path.Combine(directory.FullName, "prompt.md");
+        DirectoryInfo? directory = null;
         try
         {
+            directory = Directory.CreateTempSubdirectory("pi-editor-");
+            var filePath = Path.Combine(directory.FullName, "prompt.md");
             // TS writeFileSync(filePath, content, "utf-8") — UTF-8 without a BOM.
             File.WriteAllText(filePath, options.Content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
@@ -95,12 +121,17 @@ public static class ExternalEditor
 
             return new ExternalEditorResult.Complete(text);
         }
+        catch (Exception error)
+        {
+            return new ExternalEditorResult.Failed(
+                $"External editor failed: {error.Message}; prompt unchanged");
+        }
         finally
         {
             // TS `rmSync(directory, { recursive: true, force: true })` in a bare catch — best effort.
             try
             {
-                directory.Delete(recursive: true);
+                directory?.Delete(recursive: true);
             }
             catch (Exception)
             {

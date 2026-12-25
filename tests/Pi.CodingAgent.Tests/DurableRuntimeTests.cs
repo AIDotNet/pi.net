@@ -26,7 +26,7 @@ public sealed class DurableRuntimeTests
             });
 
             var view = runtime.View.Current;
-            Assert.Equal(Path.GetFullPath(cwd), view.Session.Cwd);
+            Assert.Equal(Pi.CodingAgent.Utils.Paths.CanonicalizePath(cwd), view.Session.Cwd);
             Assert.Contains(Path.Join("experimental", "durable-sessions"), view.Session.Directory, StringComparison.Ordinal);
             Assert.Equal("main", Assert.Single(view.Conversations).Label);
             // 可用模型 = 目录里有、且 provider 有凭据（ModelRuntime 的 ConfiguredProviders 过滤）。

@@ -166,9 +166,9 @@ public sealed class ExtensionEditorComponent : Container, IFocusable
     private async Task HandleOpenExternalEditorAsync()
     {
         var content = _editor.GetText();
-        _tui.Stop();
         try
         {
+            ExternalEditor.StopForExternalEditor(_tui);
             var result = await ExternalEditor.EditInExternalEditorAsync(
                 new ExternalEditorOptions { Command = _externalEditorCommand, Content = content });
             if (result is ExternalEditorResult.Complete complete)

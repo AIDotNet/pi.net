@@ -432,6 +432,32 @@ public sealed class ModelRuntime : IModelResolverRuntime
         };
     }
 
+    /// <summary>
+    /// 上游 1.11.0 <c>filteredCatalog</c>：按已批准的 <c>(provider, id)</c> 集合对齐最新目录。
+    /// 被移除的 ID 会立即消失，保留的 ID 改用最新定义，新增的 ID 等待 provider 可用性检查批准；
+    /// 绝不从「已配置认证」反推全量可用，避免绕过 <c>filterModels</c> 暴露受限模型。
+    /// </summary>
+    private (IReadOnlyList<ModelSpec> All, IReadOnlyList<ModelSpec> Available) FilteredCatalog(
+        IReadOnlyList<ModelSpec> approved)
+    {
+        var ids = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var model in approved)
+        {
+            if (!ids.TryGetValue(model.Provider, out var providerIds))
+            {
+                providerIds = new HashSet<string>(StringComparer.Ordinal);
+                ids[model.Provider] = providerIds;
+            }
+            providerIds.Add(model.Id);
+        }
+
+        var all = _models.GetModels();
+        var filtered = all
+            .Where(model => ids.TryGetValue(model.Provider, out var providerIds) && providerIds.Contains(model.Id))
+            .ToList();
+        return (all, filtered);
+    }
+
     // ================================================================= availability
 
     private async Task RunAvailabilityRefreshAsync(int seq, int errorSeq, CancellationToken signal)
@@ -529,17 +555,13 @@ public sealed class ModelRuntime : IModelResolverRuntime
             if (credential is not null) storedProviders.Add(providerId);
             else storedProviders.Remove(providerId);
 
-            var all = _models.GetModels();
-            var availableById = new Dictionary<string, ModelSpec>(StringComparer.Ordinal);
-            foreach (var model in _snapshot.Available.Where(model => model.Provider != providerId).Concat(available))
-            {
-                availableById[$"{model.Provider}\0{model.Id}"] = model;
-            }
+            var others = _snapshot.Available.Where(model => model.Provider != providerId);
+            var (all, filteredAvailable) = FilteredCatalog(others.Concat(available).ToList());
 
             _snapshot = new ModelRuntimeSnapshot
             {
                 All = all,
-                Available = all.Where(model => availableById.ContainsKey($"{model.Provider}\0{model.Id}")).ToList(),
+                Available = filteredAvailable,
                 ConfiguredProviders = configuredProviders,
                 StoredProviders = storedProviders,
                 Auth = authByProvider,
@@ -677,8 +699,14 @@ public sealed class ModelRuntime : IModelResolverRuntime
 
     // ================================================================= auth
 
-    public Task<AuthResult?> GetAuthAsync(string providerId, ModelRuntimeAuthOverrides? overrides = null)
-        => _models.GetAuthAsync(providerId, ToModelsOverrides(overrides));
+    public async Task<AuthResult?> GetAuthAsync(string providerId, ModelRuntimeAuthOverrides? overrides = null)
+    {
+        using var combined = AbortSignals.Combine(_lifetimeToken, overrides?.Signal ?? default);
+        var effective = ToModelsOverrides(overrides) is { } mapped
+            ? mapped with { Signal = combined.Token }
+            : new ModelsAuthOverrides { Signal = combined.Token };
+        return await _models.GetAuthAsync(providerId, effective).ConfigureAwait(false);
+    }
 
     public async Task<AuthResult?> GetAuthAsync(ModelSpec model, ModelRuntimeAuthOverrides? overrides = null)
     {
@@ -854,7 +882,6 @@ public sealed class ModelRuntime : IModelResolverRuntime
             }).ConfigureAwait(false);
             if (result.Aborted) signal.ThrowIfCancellationRequested();
             if (result.Errors.TryGetValue(providerId, out var refreshError)) throw refreshError;
-            UpdateModelSnapshot();
             await RefreshProviderAvailabilityAsync(providerId, signal).ConfigureAwait(false);
         }
         catch (Exception cause)
@@ -1177,6 +1204,14 @@ public sealed class ModelRuntime : IModelResolverRuntime
     private async Task<ModelsRefreshResult> RefreshCoreAsync(ModelsRefreshOptions? options)
     {
         options ??= new ModelsRefreshOptions();
+        if (_lifetimeToken.IsCancellationRequested)
+        {
+            return new ModelsRefreshResult(true, new Dictionary<string, Exception>(StringComparer.Ordinal));
+        }
+
+        using var combined = AbortSignals.Combine(_lifetimeToken, options.Signal);
+        var signal = combined.Token;
+
         _config = await ModelConfig.LoadAsync(_modelsPath).ConfigureAwait(false);
         ConfigureRadiusProviders();
         if (options.Providers is not null)
@@ -1185,8 +1220,6 @@ public sealed class ModelRuntime : IModelResolverRuntime
             {
                 RecomposeProvider(providerId);
             }
-
-            UpdateModelSnapshot();
         }
         else
         {
@@ -1200,32 +1233,34 @@ public sealed class ModelRuntime : IModelResolverRuntime
             AllowNetwork = options.AllowNetwork ?? _modelNetworkEnabled,
             Providers = options.Providers,
             Force = options.Force,
-            Signal = options.Signal,
+            Signal = signal,
         }).ConfigureAwait(false);
 
         var errors = new Dictionary<string, Exception>(StringComparer.Ordinal);
         foreach (var (providerId, error) in result.Errors) errors[providerId] = error;
-        UpdateModelSnapshot();
 
         if (options.Providers is not null)
         {
+            var (all, filteredAvailable) = FilteredCatalog(_snapshot.Available);
+            _snapshot = _snapshot with { All = all, Available = filteredAvailable };
             await Task.WhenAll(new HashSet<string>(options.Providers, StringComparer.Ordinal).Select(async providerId =>
             {
                 try
                 {
-                    await RefreshProviderAvailabilityAsync(providerId, options.Signal).ConfigureAwait(false);
+                    await RefreshProviderAvailabilityAsync(providerId, signal).ConfigureAwait(false);
                 }
                 catch (Exception error)
                 {
-                    if (!options.Signal.IsCancellationRequested) errors[providerId] = error;
+                    if (!signal.IsCancellationRequested) errors[providerId] = error;
                 }
             })).ConfigureAwait(false);
         }
         else
         {
+            UpdateModelSnapshot();
             try
             {
-                await QueueAvailabilityRefreshAsync(options.Signal).ConfigureAwait(false);
+                await QueueAvailabilityRefreshAsync(signal).ConfigureAwait(false);
             }
             catch
             {
@@ -1233,7 +1268,7 @@ public sealed class ModelRuntime : IModelResolverRuntime
             }
         }
 
-        return new ModelsRefreshResult(result.Aborted || options.Signal.IsCancellationRequested, errors);
+        return new ModelsRefreshResult(result.Aborted || signal.IsCancellationRequested, errors);
     }
 
     // ================================================================= registration
@@ -1306,6 +1341,7 @@ public sealed class ModelRuntime : IModelResolverRuntime
             OAuth = config.OAuth ?? previous?.OAuth,
             Models = config.Models ?? previous?.Models,
             RefreshModels = config.RefreshModels ?? previous?.RefreshModels,
+            GetDefaultModelId = config.GetDefaultModelId ?? previous?.GetDefaultModelId,
         };
         _extensionProviders[providerId] = effective;
         RecomposeProvider(providerId);

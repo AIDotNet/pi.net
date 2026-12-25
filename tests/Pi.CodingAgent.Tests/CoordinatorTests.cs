@@ -14,8 +14,11 @@ namespace Pi.CodingAgent.Tests;
 /// </summary>
 public class CoordinatorTests
 {
+    // macOS Unix socket sun_path 上限 104 字节，/var/folders/.../T/ + 长名称会超限；优先用 /tmp + 短标识。
     private static string TempPath(string name)
-        => Path.Combine(Path.GetTempPath(), $"pi-coordclient-{Guid.NewGuid():N}-{name}");
+        => Path.Combine(
+            OperatingSystem.IsMacOS() ? "/tmp" : Path.GetTempPath(),
+            $"pi-cc-{Guid.NewGuid().ToString("N")[..12]}-{name}");
 
     private static ChildProcessHandle SpawnLongRunningChild()
     {

@@ -124,6 +124,20 @@ public static class InternalProcess
 
         env[InternalProcessEnv] = role.ToWireValue();
 
+        // 若父进程由非默认路径的 dotnet 启动（如 macOS Homebrew / ~/.local/share/dotnet）且未显式设置 DOTNET_ROOT，
+        // 向下游 apphost 透传 DOTNET_ROOT，避免子进程退出码 131 找不到运行时。
+        if (!env.ContainsKey("DOTNET_ROOT")
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOTNET_ROOT"))
+            && Environment.ProcessPath is { Length: > 0 } processPath
+            && string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            var dotnetDir = Path.GetDirectoryName(Paths.CanonicalizePath(processPath));
+            if (!string.IsNullOrEmpty(dotnetDir))
+            {
+                env["DOTNET_ROOT"] = dotnetDir;
+            }
+        }
+
         // TS passes `[sourceRuntimeArgs, entryScript, ...args]`; the port passes the role instead.
         string[] argv = [InternalRoleArg, role.ToWireValue(), .. args];
 

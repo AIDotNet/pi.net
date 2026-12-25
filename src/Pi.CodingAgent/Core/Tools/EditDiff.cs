@@ -729,15 +729,37 @@ public static partial class EditDiff
     /// </summary>
     public static async Task<EditDiffOutcome> ComputeEditsDiffAsync(string path, IReadOnlyList<Edit> edits, string cwd)
     {
-        var absolutePath = ToolPathUtils.ResolveToCwd(path, cwd);
-
         try
         {
-            // Check if file exists and is readable.
-            if (!File.Exists(absolutePath))
+            var lookup = await ToolPathUtils.FindFileAsync(
+                ToolPathUtils.ReadCandidates(path, cwd),
+                (candidatePath, _) =>
+                {
+                    if (!File.Exists(candidatePath))
+                    {
+                        throw new FileNotFoundException(
+                            $"ENOENT: no such file or directory, access '{candidatePath}'", candidatePath);
+                    }
+
+                    using var _stream = File.Open(candidatePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                    return Task.CompletedTask;
+                },
+                isLocal: true).ConfigureAwait(false);
+
+            if (lookup is FileLookup.Failed failed)
             {
-                return EditDiffOutcome.FromError($"Could not edit file: {path}. Error code: ENOENT.");
+                var error = failed.Error;
+                var message = error is null
+                    ? "Error code: ENOENT"
+                    : error is IOException or UnauthorizedAccessException
+                        ? $"Error code: {GetNodeErrorCode(error)}"
+                        : error.Message;
+                return EditDiffOutcome.FromError($"Could not edit file: {failed.Candidate.Spelling}. {message}.");
             }
+
+            var matched = ((FileLookup.Ok)lookup).Candidate;
+            var absolutePath = matched.AbsolutePath;
+            var matchedPath = matched.Spelling;
 
             // Read the file.
             string rawContent;
@@ -750,13 +772,13 @@ public static partial class EditDiff
                 var message = error is IOException or UnauthorizedAccessException
                     ? $"Error code: {GetNodeErrorCode(error)}"
                     : error.Message;
-                return EditDiffOutcome.FromError($"Could not edit file: {path}. {message}.");
+                return EditDiffOutcome.FromError($"Could not edit file: {matchedPath}. {message}.");
             }
 
             // Strip BOM before matching (the LLM won't include an invisible BOM in oldText).
             var content = Text.SplitBom(rawContent).Text;
             var normalizedContent = NormalizeToLf(content);
-            var (baseContent, newContent) = ApplyEditsToNormalizedContent(normalizedContent, edits, path);
+            var (baseContent, newContent) = ApplyEditsToNormalizedContent(normalizedContent, edits, matchedPath);
 
             // Generate the diff.
             return EditDiffOutcome.FromResult(GenerateDiffString(baseContent, newContent));

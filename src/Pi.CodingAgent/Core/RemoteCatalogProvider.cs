@@ -76,6 +76,20 @@ public sealed class RemoteCatalogProvider : IProvider, IImagesProvider, IClassif
 
     public bool SupportsCancelDeferred => _inner.SupportsCancelDeferred;
 
+    public bool SupportsImages => _inner.SupportsImages;
+
+    public bool SupportsClassification => _inner.SupportsClassification;
+
+    public IReadOnlyList<string>? ChatApis => _inner.ChatApis;
+
+    public IReadOnlyList<string>? ClassifierApis => _inner.ClassifierApis;
+
+    public IReadOnlyList<string>? ImageApis => _inner.ImageApis;
+
+    public bool HasDynamicDefaultModel => _inner.HasDynamicDefaultModel;
+
+    public string? GetDefaultModelId() => _inner.GetDefaultModelId();
+
     public IReadOnlyList<ModelSpec> GetModels()
         => MergeModels(_inner.GetModels(), _dynamicModels.Where(model => model.Type == ModelType.Chat).ToList());
 

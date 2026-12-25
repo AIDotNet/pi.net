@@ -94,13 +94,41 @@ public static class LsTool
                 var path = ToolArgs.GetString(args, "path");
                 var limit = ToolArgs.GetInt(args, "limit");
 
-                var dirPath = ToolPathUtils.ResolveToCwd(path ?? ".", ToolContexts.ResolveCwd(ctx, cwd));
+                var lookup = await ToolPathUtils.FindExistingAsync<string>(
+                    ToolPathUtils.ReadCandidates(path ?? ".", ToolContexts.ResolveCwd(ctx, cwd)),
+                    options?.Operations is { } customOps
+                        ? async candidatePath =>
+                        {
+                            var exists = await customOps.ExistsAsync(candidatePath).ConfigureAwait(false);
+                            return exists ? (true, "exists") : (false, (string?)null);
+                        }
+                        : ToolPathUtils.LocalEntryProbeAsync,
+                    signal).ConfigureAwait(false);
+                signal.ThrowIfCancellationRequested();
+
+                if (lookup is PathLookup<string>.Failed failed)
+                {
+                    throw ToolPathUtils.LookupFailure(failed.Candidate, failed.Error);
+                }
+
+                if (lookup is PathLookup<string>.Missing missing)
+                {
+                    throw new InvalidOperationException($"Path not found: {missing.Candidate.AbsolutePath}");
+                }
+
+                var dirPath = lookup switch
+                {
+                    PathLookup<string>.Found found => found.Candidate.AbsolutePath,
+                    PathLookup<string>.Unchecked uncheckedCandidate => uncheckedCandidate.Candidate.AbsolutePath,
+                    _ => ToolPathUtils.ResolveToCwd(path ?? ".", ToolContexts.ResolveCwd(ctx, cwd)),
+                };
                 // 上游 1.5.1 #7121：limit 为 0 会「什么都不列 + 报空目录」，低于 1 一律按 1 处理。
                 var effectiveLimit = Math.Max(1, limit ?? DefaultLimit);
                 signal.ThrowIfCancellationRequested();
 
-                // Check if path exists.
-                if (!await ops.ExistsAsync(dirPath).ConfigureAwait(false))
+                // Check if path exists (skip duplicate check if custom ExistsAsync already confirmed it).
+                if (lookup is PathLookup<string>.Unchecked
+                    && !await ops.ExistsAsync(dirPath).ConfigureAwait(false))
                 {
                     throw new InvalidOperationException($"Path not found: {dirPath}");
                 }

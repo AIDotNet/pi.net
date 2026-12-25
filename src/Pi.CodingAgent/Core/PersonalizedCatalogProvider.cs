@@ -59,6 +59,20 @@ public sealed class PersonalizedCatalogProvider : IProvider, IImagesProvider, IC
 
     public bool SupportsCancelDeferred => _inner.SupportsCancelDeferred;
 
+    public bool SupportsImages => _inner.SupportsImages;
+
+    public bool SupportsClassification => _inner.SupportsClassification;
+
+    public IReadOnlyList<string>? ChatApis => _inner.ChatApis;
+
+    public IReadOnlyList<string>? ClassifierApis => _inner.ClassifierApis;
+
+    public IReadOnlyList<string>? ImageApis => _inner.ImageApis;
+
+    public bool HasDynamicDefaultModel => _inner.HasDynamicDefaultModel;
+
+    public string? GetDefaultModelId() => _inner.GetDefaultModelId();
+
     /// <summary>内建模型：个性化列表为空时的回落。</summary>
     private IReadOnlyList<ModelSpec> BuiltinModels() => _inner.GetAllModels();
 

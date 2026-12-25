@@ -369,15 +369,16 @@ public partial class InteractiveMode
             ? (oauthProvider?.Auth?.OAuth?.SignedInLabel ?? $"Logged in to {providerName}")
             : $"Saved API key for {providerName}";
         var session = Session;
+        var accountDefault = oauthProvider?.HasDynamicDefaultModel == true;
         var defaultModelId = ModelResolver.GetDefaultModelId(providerId);
 
         // Dynamic catalogs may be empty until the first authenticated network refresh.
-        // Upstream 1.8.0: llama.cpp always defers selection/guidance until the catalog refresh
-        // finishes (its dynamic catalog is empty until the first authenticated refresh), so the
-        // "no models" guidance is not shown before the models arrive.
+        // Upstream 1.8.0/1.11.0: llama.cpp and providers with dynamic account defaults (Radius)
+        // defer selection/guidance until the catalog refresh finishes.
         var deferSelection =
             InteractiveModeRender.IsUnknownModel(previousModel) &&
             (providerId == "llama.cpp" ||
+                (accountDefault && oauthProvider?.RefreshModels is not null) ||
                 (ModelResolver.HasDefaultModelProvider(providerId) &&
                     !session.ModelRuntime.GetAvailableSnapshot()
                         .Any(model => model.Provider == providerId && model.Id == defaultModelId)));
@@ -398,7 +399,7 @@ public partial class InteractiveMode
                 {
                     selectionError = InteractiveModeSupport.LlamaCppPostLoginGuidance(actionLabel, providerModels.Count);
                 }
-                else if (!ModelResolver.HasDefaultModelProvider(providerId))
+                else if (!ModelResolver.HasDefaultModelProvider(providerId) && !accountDefault)
                 {
                     selectionError = $"{actionLabel}, but no default model is configured for provider \"{providerId}\". Use /model to select a model.";
                 }
@@ -408,9 +409,26 @@ public partial class InteractiveMode
                 }
                 else
                 {
-                    // Radius catalogs vary by account; prefer balanced, then use catalog order.
-                    selectedModel = providerModels.FirstOrDefault(model => model.Id == defaultModelId)
-                        ?? (providerId == Radius.ProviderId ? providerModels[0] : null);
+                    if (accountDefault)
+                    {
+                        var branchPrevious = VirtualModels.GetBranchSelection(
+                            session.SessionManager.GetBranch(), session.ModelRuntime.GetModel);
+                        ModelSpec? FindForProvider(string? p, string? id) =>
+                            p == providerId ? providerModels.FirstOrDefault(model => model.Id == id) : null;
+                        selectedModel =
+                            FindForProvider(branchPrevious?.Provider, branchPrevious?.ModelId)
+                            ?? FindForProvider(
+                                session.SettingsManager.GetDefaultProvider(),
+                                session.SettingsManager.GetDefaultModel());
+                    }
+
+                    selectedModel ??= ModelResolver.FindProviderDefault(
+                        session.ModelRuntime, providerId, providerModels);
+                    if (selectedModel is null && (accountDefault || providerId == Radius.ProviderId))
+                    {
+                        selectedModel = providerModels[0];
+                    }
+
                     if (selectedModel is null)
                     {
                         selectionError = $"{actionLabel}, but its default model \"{defaultModelId}\" is not available. Use /model to select a model.";
@@ -419,8 +437,9 @@ public partial class InteractiveMode
                     {
                         try
                         {
+                            // An account recommendation isn't a user preference.
                             await session.SetModelAsync(
-                                selectedModel, new ModelMutationOptions { Persist = true }).ConfigureAwait(true);
+                                selectedModel, new ModelMutationOptions { Persist = !accountDefault }).ConfigureAwait(true);
                         }
                         catch (Exception error)
                         {

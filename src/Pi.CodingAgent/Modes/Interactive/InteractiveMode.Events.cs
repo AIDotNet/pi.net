@@ -1281,6 +1281,24 @@ public partial class InteractiveMode
         }
     }
 
+    /// <summary>
+    /// 渲染实时压缩保留的条目，并在顶部加一条「更早消息已压缩」提示；若保留条目本身未渲染任何可见
+    /// 组件（无保留或只有上下文编辑），则移除提示避免与紧随其后的摘要重复（#13381）。
+    /// </summary>
+    private void RenderKeptEntriesBelowNotice(IReadOnlyList<SessionEntry> entries, long tokensBefore)
+    {
+        var spacer = new Spacer(1);
+        var notice = new CompactedHistoryNoticeComponent(tokensBefore, _outputPad);
+        _chatContainer.AddChild(spacer);
+        _chatContainer.AddChild(notice);
+        RenderSessionEntries(entries);
+        if (_chatContainer.Children.Count > 0 && ReferenceEquals(_chatContainer.Children[^1], notice))
+        {
+            _chatContainer.RemoveChild(spacer);
+            _chatContainer.RemoveChild(notice);
+        }
+    }
+
     /// <summary>TS <c>entry_appended</c>'s compaction branch: rebuild the transcript around the boundary.</summary>
     private void HandleBoundaryCompactionAppended(CompactionEntry entry)
     {
@@ -1299,7 +1317,9 @@ public partial class InteractiveMode
             .Select(id => id!)
             .ToHashSet(StringComparer.Ordinal);
         var retainedEntries = entries.Skip(1).ToList();
-        RenderSessionEntries(retainedEntries.Where(e => e.Id is null || !entriesAfterCompaction.Contains(e.Id)).ToList());
+        RenderKeptEntriesBelowNotice(
+            retainedEntries.Where(e => e.Id is null || !entriesAfterCompaction.Contains(e.Id)).ToList(),
+            entry.TokensBefore);
         AddMessageToChat(AgentMessages.CreateCompactionSummaryMessage(
             entry.Summary, entry.TokensBefore, entry.Timestamp));
         if (entry.UsageStats is { } usage)
@@ -1495,7 +1515,7 @@ public partial class InteractiveMode
 
             _chatContainer.Clear();
             // The latest compaction is prepended for model context; append it below at its chronological position.
-            RenderSessionEntries(entries.Skip(1).ToList());
+            RenderKeptEntriesBelowNotice(entries.Skip(1).ToList(), result.TokensBefore);
             AddMessageToChat(AgentMessages.CreateCompactionSummaryMessage(
                 result.Summary, result.TokensBefore, NowIso()));
             if (result.Usage is { } usage)

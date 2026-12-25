@@ -123,6 +123,9 @@ public sealed record ProviderConfigInput
 
     /// <summary>动态模型刷新钩子；返回值替换 <see cref="Models"/>。</summary>
     public Func<RefreshModelsContext, Task<IReadOnlyList<ProviderModelConfig>>>? RefreshModels { get; init; }
+
+    /// <summary>推荐默认模型 id（上游 1.11.0 <c>ProviderConfigInput.getDefaultModelId</c>）。</summary>
+    public Func<string?>? GetDefaultModelId { get; init; }
 }
 
 /// <summary>

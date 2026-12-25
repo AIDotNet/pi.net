@@ -26,7 +26,7 @@ public sealed class VacationRuntimeTests
             {
                 var view = first.View.Current;
                 sessionId = view.Session.Id;
-                Assert.Equal(Path.GetFullPath(cwd), view.Session.Cwd);
+                Assert.Equal(Pi.CodingAgent.Utils.Paths.CanonicalizePath(cwd), view.Session.Cwd);
                 Assert.Single(view.Conversations);
                 Assert.Equal("main", Assert.Single(view.Conversations).Label);
             }

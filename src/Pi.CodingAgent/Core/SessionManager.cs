@@ -64,6 +64,7 @@ public sealed partial class SessionManager
     private readonly List<string> _labelsOrder = [];
 
     private string? _leafId;
+    private string? _sessionName;
 
     // name.replace(/[\r\n]+/g, " ").trim()
     [GeneratedRegex(@"[\r\n]+")]
@@ -173,6 +174,7 @@ public sealed partial class SessionManager
         _labelTimestampsById.Clear();
         _labelsOrder.Clear();
         _leafId = null;
+        _sessionName = null;
         _flushed = false;
 
         if (_persist)
@@ -218,6 +220,7 @@ public sealed partial class SessionManager
         _labelTimestampsById.Clear();
         _labelsOrder.Clear();
         _leafId = null;
+        _sessionName = null;
         foreach (var entry in _fileEntries)
         {
             if (entry is not SessionEntry sessionEntry)
@@ -240,6 +243,10 @@ public sealed partial class SessionManager
 
             _byId[id] = sessionEntry;
             _leafId = id;
+            if (sessionEntry is SessionInfoEntry sessionInfo)
+            {
+                _sessionName = NormalizeSessionName(sessionInfo.Name);
+            }
             if (sessionEntry is LabelEntry label)
             {
                 if (label.Label is { Length: > 0 } labelValue)
@@ -346,11 +353,16 @@ public sealed partial class SessionManager
         // or the file ends up holding entries that point at a missing parent and a resume drops
         // everything before the gap. Undo the in-memory append, then rethrow.
         var previousLeafId = _leafId;
+        var previousSessionName = _sessionName;
         var id = entry.Id;
         SessionEntry? previousEntry = null;
         var hadEntry = id is not null && _byId.TryGetValue(id, out previousEntry) && previousEntry is not null;
 
         _fileEntries.Add(entry);
+        if (entry is SessionInfoEntry sessionInfo)
+        {
+            _sessionName = NormalizeSessionName(sessionInfo.Name);
+        }
         if (id is { } entryId)
         {
             if (!_byId.ContainsKey(entryId))
@@ -383,6 +395,7 @@ public sealed partial class SessionManager
             }
 
             _leafId = previousLeafId;
+            _sessionName = previousSessionName;
             throw;
         }
     }
@@ -421,20 +434,10 @@ public sealed partial class SessionManager
     public IReadOnlyList<SessionEntry> GetEntries() => [.. _fileEntries.OfType<SessionEntry>()];
 
     /// <summary>从最新 <c>session_info</c> 条目取会话名；空名显式清除标题。对应 TS <c>getSessionName</c>。</summary>
-    public string? GetSessionName()
-    {
-        // 逆序找最新的 session_info 条目；直接读 fileEntries（footer 每帧调用，
-        // getEntries() 会复制整个会话）。
-        for (var index = _fileEntries.Count - 1; index >= 0; index--)
-        {
-            if (_fileEntries[index] is SessionInfoEntry info)
-            {
-                return string.IsNullOrWhiteSpace(info.Name) ? null : info.Name.Trim();
-            }
-        }
+    public string? GetSessionName() => _sessionName;
 
-        return null;
-    }
+    private static string? NormalizeSessionName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : name.Trim();
 
     // ------------------------------------------------------------------
     // 追加

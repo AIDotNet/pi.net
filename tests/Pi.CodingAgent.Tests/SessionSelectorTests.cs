@@ -312,8 +312,13 @@ public sealed class SessionSelectorTests : SelectorTestFixture
             Thread.Sleep(25);
         }
         Assert.False(File.Exists(sessionPath));
-        Assert.True(SpinWait.SpinUntil(
-            () => RenderText(selector, 120).Contains("Session deleted"), TimeSpan.FromSeconds(5)));
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            var text = RenderText(selector, 120);
+            // macOS 自带 /usr/bin/trash 会报告 "Session moved to trash"；无 trash 的环境回退 unlink 报告 "Session deleted"。
+            return text.Contains("Session deleted", StringComparison.Ordinal)
+                || text.Contains("Session moved to trash", StringComparison.Ordinal);
+        }, TimeSpan.FromSeconds(5)));
     }
 
     [Fact]

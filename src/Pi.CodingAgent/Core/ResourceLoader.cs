@@ -603,9 +603,15 @@ public sealed class DefaultResourceLoader
     /// 出来正是被遮蔽的路径本身，会把工作树那份一起跳过（上游 #10681）。
     /// </summary>
     internal static bool IsShadowedContextFile(string walkedDirectory, string contextPath, string shadowedFile)
-        => Paths.PathsEqual(
+    {
+        var shadowedDir = Path.GetDirectoryName(shadowedFile);
+        var canonicalShadowed = string.IsNullOrEmpty(shadowedDir)
+            ? shadowedFile
+            : Path.Combine(Paths.CanonicalizePath(shadowedDir), Path.GetFileName(shadowedFile));
+        return Paths.PathsEqual(
             Path.Combine(Paths.CanonicalizePath(walkedDirectory), Path.GetFileName(contextPath)),
-            shadowedFile);
+            canonicalShadowed);
+    }
 
     private static string? FindShadowedContextFile(string cwd)
     {

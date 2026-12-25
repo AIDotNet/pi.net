@@ -229,10 +229,10 @@ public static class EditTool
             Execute = async (toolCallId, args, signal, onUpdate, ctx) =>
             {
                 var (path, edits) = ValidateEditInput(args);
-                var absolutePath = ToolPathUtils.ResolveToCwd(path, ToolContexts.ResolveCwd(ctx, cwd));
+                var candidates = ToolPathUtils.ReadCandidates(path, ToolContexts.ResolveCwd(ctx, cwd));
 
-                return await FileMutationQueue.WithFileMutationQueueAsync(
-                    absolutePath,
+                return await FileMutationQueue.WithFileMutationQueuesAsync(
+                    candidates.Select(candidate => candidate.AbsolutePath).ToList(),
                     async () =>
                     {
                         // Do not reject from an abort event listener here: that would release the
@@ -243,21 +243,26 @@ public static class EditTool
 
                         ThrowIfAborted();
 
-                        // Check if file exists.
-                        try
+                        // Check if file exists (trying fallback spellings lazily via ERNDL-1783).
+                        var lookup = await ToolPathUtils.FindFileAsync(
+                            candidates, ops.AccessAsync, isLocal: options?.Operations is null, signal)
+                            .ConfigureAwait(false);
+                        ThrowIfAborted();
+                        if (lookup is FileLookup.Failed failed)
                         {
-                            await ops.AccessAsync(absolutePath, signal).ConfigureAwait(false);
-                        }
-                        catch (Exception error)
-                        {
-                            ThrowIfAborted();
-                            var errorMessage = error is FileNotFoundException or UnauthorizedAccessException
-                                ? $"Error code: {GetNodeErrorCode(error)}"
-                                : error.Message;
-                            throw new InvalidOperationException($"Could not edit file: {path}. {errorMessage}.");
+                            var error = failed.Error;
+                            var errorMessage = error is null
+                                ? "Error code: ENOENT"
+                                : error is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException
+                                    ? $"Error code: {GetNodeErrorCode(error)}"
+                                    : error.Message;
+                            throw new InvalidOperationException(
+                                $"Could not edit file: {failed.Candidate.Spelling}. {errorMessage}.");
                         }
 
-                        ThrowIfAborted();
+                        var matched = ((FileLookup.Ok)lookup).Candidate;
+                        var absolutePath = matched.AbsolutePath;
+                        var matchedPath = matched.Spelling;
 
                         // Read the file.
                         var buffer = await ops.ReadFileAsync(absolutePath, signal).ConfigureAwait(false);
@@ -267,14 +272,14 @@ public static class EditTool
                         // Strip BOM before matching. The model will not include an invisible BOM in oldText.
                         var (bom, content) = Text.SplitBom(rawContent);
                         var normalizedContent = EditDiff.NormalizeToLf(content);
-                        var applied = EditDiff.ApplyEditsToNormalizedContent(normalizedContent, edits, path);
+                        var applied = EditDiff.ApplyEditsToNormalizedContent(normalizedContent, edits, matchedPath);
                         var (baseContent, newContent) = applied;
                         var replacements = applied.Replacements;
                         ThrowIfAborted();
 
                         // 上游 1.5.1 #8544：diff/patch 在写盘之前计算（大文件 diff 失败时文件不被改动）。
                         var diffResult = EditDiff.GenerateDiffString(baseContent, newContent);
-                        var patch = EditDiff.GenerateUnifiedPatch(path, baseContent, newContent);
+                        var patch = EditDiff.GenerateUnifiedPatch(matchedPath, baseContent, newContent);
                         ThrowIfAborted();
 
                         // 无 CR 的原始文件直接写归一化结果；否则把替换映射回原始字节就地拼接，
@@ -286,7 +291,7 @@ public static class EditTool
                         await ops.WriteFileAsync(absolutePath, finalContent, signal).ConfigureAwait(false);
                         ThrowIfAborted();
                         return new AgentToolResult(
-                            [new TextContent($"Successfully replaced {edits.Count} block(s) in {path}.")],
+                            [new TextContent($"Successfully replaced {edits.Count} block(s) in {matchedPath}.")],
                             new EditToolDetails
                             {
                                 Diff = diffResult.Diff,

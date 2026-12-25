@@ -26,20 +26,27 @@ public static class FileMutationQueue
     private static Task _registrationQueue = Task.CompletedTask;
 
     /// <summary>The TS <c>withFileMutationQueue(filePath, fn)</c>.</summary>
-    public static async Task<T> WithFileMutationQueueAsync<T>(string filePath, Func<Task<T>> fn)
+    public static Task<T> WithFileMutationQueueAsync<T>(string filePath, Func<Task<T>> fn) =>
+        WithFileMutationQueuesAsync([filePath], fn);
+
+    /// <summary>
+    /// 在多个候选路径拼写上同时串行化修改操作（上游 1.11.0 <c>withFileMutationQueues</c>）：
+    /// 首项按原样求键，其余候选拼写解析失败时回落词法键而不让整个操作失败。
+    /// </summary>
+    public static async Task<T> WithFileMutationQueuesAsync<T>(IReadOnlyList<string> filePaths, Func<Task<T>> fn)
     {
-        Task<(string Key, Task CurrentQueue, Task ChainedQueue, Action ReleaseNext)> registration;
+        Task<(IReadOnlyList<string> Keys, Task CurrentQueue, Task ChainedQueue, Action ReleaseNext)> registration;
         lock (Lock)
         {
             registration = _registrationQueue
-                .ContinueWith(_ => RegisterAsync(filePath), TaskScheduler.Default)
+                .ContinueWith(_ => RegisterManyAsync(filePaths), TaskScheduler.Default)
                 .Unwrap();
             // Swallow registration failures so one bad key cannot break the chain for later callers
             // (the TS does the same with `then(() => undefined, () => undefined)`).
             _registrationQueue = registration.ContinueWith(static _ => { }, TaskScheduler.Default);
         }
 
-        var (key, currentQueue, chainedQueue, releaseNext) = await registration.ConfigureAwait(false);
+        var (keys, currentQueue, chainedQueue, releaseNext) = await registration.ConfigureAwait(false);
         await currentQueue.ConfigureAwait(false);
         try
         {
@@ -50,31 +57,67 @@ public static class FileMutationQueue
             releaseNext();
             lock (Lock)
             {
-                if (FileMutationQueues.TryGetValue(key, out var queued) && ReferenceEquals(queued, chainedQueue))
+                foreach (var key in keys)
                 {
-                    FileMutationQueues.Remove(key);
+                    if (FileMutationQueues.TryGetValue(key, out var queued) && ReferenceEquals(queued, chainedQueue))
+                    {
+                        FileMutationQueues.Remove(key);
+                    }
                 }
             }
         }
     }
 
-    private static async Task<(string Key, Task CurrentQueue, Task ChainedQueue, Action ReleaseNext)> RegisterAsync(
-        string filePath)
+    private static async Task<(IReadOnlyList<string> Keys, Task CurrentQueue, Task ChainedQueue, Action ReleaseNext)> RegisterManyAsync(
+        IReadOnlyList<string> filePaths)
     {
-        var key = await GetMutationQueueKeyAsync(filePath).ConfigureAwait(false);
-        Task currentQueue;
+        var keyList = new List<string>(filePaths.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < filePaths.Count; i++)
+        {
+            var filePath = filePaths[i];
+            string key;
+            if (i == 0)
+            {
+                key = await GetMutationQueueKeyAsync(filePath).ConfigureAwait(false);
+            }
+            else
+            {
+                try
+                {
+                    key = await GetMutationQueueKeyAsync(filePath).ConfigureAwait(false);
+                }
+                catch
+                {
+                    key = Utils.Paths.GetPathComparisonKey(Path.GetFullPath(filePath));
+                }
+            }
+
+            if (seen.Add(key))
+            {
+                keyList.Add(key);
+            }
+        }
+
         var nextTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task currentQueue;
         Task chainedQueue;
         lock (Lock)
         {
-            currentQueue = FileMutationQueues.TryGetValue(key, out var queued) ? queued : Task.CompletedTask;
+            var currentQueues = keyList
+                .Select(key => FileMutationQueues.TryGetValue(key, out var queued) ? queued : Task.CompletedTask)
+                .ToArray();
+            currentQueue = currentQueues.Length == 1 ? currentQueues[0] : Task.WhenAll(currentQueues);
             chainedQueue = currentQueue
                 .ContinueWith(_ => nextTcs.Task, TaskScheduler.Default)
                 .Unwrap();
-            FileMutationQueues[key] = chainedQueue;
+            foreach (var key in keyList)
+            {
+                FileMutationQueues[key] = chainedQueue;
+            }
         }
 
-        return (key, currentQueue, chainedQueue, () => nextTcs.SetResult());
+        return (keyList, currentQueue, chainedQueue, () => nextTcs.SetResult());
     }
 
     private static Task<string> GetMutationQueueKeyAsync(string filePath)
