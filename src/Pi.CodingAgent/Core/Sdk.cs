@@ -269,6 +269,35 @@ public static class Sdk
             ? fallbackMessage
             : $"{fallbackMessage}. Using {model.Provider}/{model.Id}";
 
+    /// <summary>
+    /// 合并 pre-pass 会话恢复警告与 <c>findInitialModel</c> 警告，并按上游 <c>sdk.ts</c> 追加
+    /// <c>formatNoModelsAvailableMessage</c>（无模型）或 <c>Using provider/id</c>（兜底成功）。
+    /// 调用方在已将 <c>SessionModel</c> 交给 <c>findInitialModel</c> 重试时应传空 <paramref name="priorRestoreFallback"/>，
+    /// 因为此时 <paramref name="initialFallback"/> 已包含恢复失败警告。
+    /// </summary>
+    public static string? ResolveInitialModelFallbackMessage(
+        string? priorRestoreFallback,
+        string? initialFallback,
+        ModelSpec? model)
+    {
+        var combined = string.IsNullOrEmpty(initialFallback)
+            ? priorRestoreFallback
+            : string.IsNullOrEmpty(priorRestoreFallback)
+                ? initialFallback
+                : $"{priorRestoreFallback}. {initialFallback}";
+
+        if (model is null)
+        {
+            var noModels = AuthGuidance.FormatNoModelsAvailableMessage();
+            return string.IsNullOrEmpty(combined) ? noModels : $"{combined} {noModels}";
+        }
+
+        if (string.IsNullOrEmpty(combined)) return null;
+        return combined.EndsWith('.')
+            ? $"{combined} Using {model.Provider}/{model.Id}"
+            : $"{combined}. Using {model.Provider}/{model.Id}";
+    }
+
     /// <summary>分支上是否存在 <c>thinking_level_change</c> 条目。对应 TS <c>hasThinkingEntry</c>。</summary>
     public static bool HasThinkingLevelChangeEntry(IReadOnlyList<SessionEntry> branch)
         => branch.Any(entry => entry is ThinkingLevelChangeEntry);
@@ -569,25 +598,8 @@ public static class Sdk
                 Runtime = modelRuntime,
             }).ConfigureAwait(false);
             model = initial.Model;
-            if (retryDynamicSessionModel
-                && model is not null
-                && model.Provider == sessionModel!.Provider
-                && model.Id == sessionModel.ModelId)
-            {
-                modelFallbackMessage = initial.FallbackMessage;
-            }
-            else if (model is null)
-            {
-                modelFallbackMessage = AuthGuidance.FormatNoModelsAvailableMessage();
-            }
-            else if (modelFallbackMessage is not null)
-            {
-                modelFallbackMessage = AppendFallbackModel(modelFallbackMessage, model);
-            }
-            else if (initial.FallbackMessage is not null)
-            {
-                modelFallbackMessage = initial.FallbackMessage;
-            }
+            var priorFallback = retryDynamicSessionModel ? null : modelFallbackMessage;
+            modelFallbackMessage = ResolveInitialModelFallbackMessage(priorFallback, initial.FallbackMessage, model);
         }
 
         var thinkingLevel = ResolveThinkingLevel(

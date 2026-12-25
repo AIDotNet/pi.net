@@ -251,6 +251,56 @@ public class ModelResolverTests
         Assert.Equal(ThinkingLevel.Low, initial.ThinkingLevel);
     }
 
+    [Fact]
+    public async Task FindInitialModel_AppliesThinkingDefaultsToAutomaticFallback()
+    {
+        var runtime = await CreateRuntimeAsync("solo", Models("only-model"));
+
+        // 已保存默认不存在时回退到自动选型：上游仍应用 defaultThinkingLevel
+        var defaultLevel = await ModelResolver.FindInitialModelAsync(new InitialModelOptions
+        {
+            ScopedModels = [],
+            DefaultProvider = "solo",
+            DefaultModelId = "gone",
+            DefaultThinkingLevel = ThinkingLevel.Low,
+            Runtime = runtime,
+        });
+        Assert.Equal("solo/only-model", $"{defaultLevel.Model?.Provider}/{defaultLevel.Model?.Id}");
+        Assert.Equal(ThinkingLevel.Low, defaultLevel.ThinkingLevel);
+
+        // 模型级 perModel 设置优先于全局默认
+        var perModelLevel = await ModelResolver.FindInitialModelAsync(new InitialModelOptions
+        {
+            ScopedModels = [],
+            DefaultThinkingLevel = ThinkingLevel.Low,
+            ModelThinkingLevels = new Dictionary<string, ThinkingLevel>
+            {
+                ["solo/only-model"] = ThinkingLevel.High,
+            },
+            Runtime = runtime,
+        });
+        Assert.Equal("solo/only-model", $"{perModelLevel.Model?.Provider}/{perModelLevel.Model?.Id}");
+        Assert.Equal(ThinkingLevel.High, perModelLevel.ThinkingLevel);
+    }
+
+    [Fact]
+    public async Task FindInitialModel_AppliesThinkingDefaultsToRestoredSessionModel()
+    {
+        var runtime = await CreateRuntimeAsync("solo", Models("only-model"));
+
+        var initial = await ModelResolver.FindInitialModelAsync(new InitialModelOptions
+        {
+            ScopedModels = [],
+            SessionModel = ("solo", "only-model"),
+            DefaultThinkingLevel = ThinkingLevel.High,
+            Runtime = runtime,
+        });
+
+        Assert.Equal("solo/only-model", $"{initial.Model?.Provider}/{initial.Model?.Id}");
+        Assert.Equal(ThinkingLevel.High, initial.ThinkingLevel);
+        Assert.Null(initial.FallbackMessage);
+    }
+
     /// <summary>
     /// The "first available model" fallback. Its corpus vectors are omitted because a real runtime registers
     /// providers in <c>HashSet</c> order, but with a single authenticated provider there is no ambiguity.

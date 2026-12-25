@@ -1101,7 +1101,6 @@ public static class ModelResolver
         }
 
         ModelSpec? model = null;
-        var matchedSavedDefault = false;
 
         if (sessionModel is { } previous)
         {
@@ -1116,7 +1115,6 @@ public static class ModelResolver
         if (model is null && !string.IsNullOrEmpty(defaultProvider) && !string.IsNullOrEmpty(defaultModelId))
         {
             model = await RestoreAsync(defaultProvider, defaultModelId).ConfigureAwait(false);
-            if (model is not null) matchedSavedDefault = true;
         }
 
         // 3. Try provider recommendation / built-in default, then first available model.
@@ -1161,18 +1159,11 @@ public static class ModelResolver
             model ??= runtime.GetAvailableSnapshot().FirstOrDefault();
         }
 
-        // 与既有语义对齐：命中已保存默认或动态配置时沿用 perModel -> defaultThinkingLevel -> 默认值；
-        // 其余回退选型保持 Defaults.DefaultThinkingLevel（unless perModel/defaultThinkingLevel 存在且走新逻辑）。
-        ThinkingLevel thinkingLevel;
-        if (matchedSavedDefault && model is not null)
-        {
-            var perModel = ReadThinkingLevel(modelThinkingLevels, $"{model.Provider}/{model.Id}");
-            thinkingLevel = perModel ?? defaultThinkingLevel ?? Defaults.DefaultThinkingLevel;
-        }
-        else
-        {
-            thinkingLevel = Defaults.DefaultThinkingLevel;
-        }
+        // 上游 v1.11.0 findInitialModel：所有非 scoped 分支统一按 perModel -> defaultThinkingLevel -> 默认值 解析。
+        var perModelLevel = model is { } selectedModel
+            ? ReadThinkingLevel(modelThinkingLevels, $"{selectedModel.Provider}/{selectedModel.Id}")
+            : null;
+        var thinkingLevel = perModelLevel ?? defaultThinkingLevel ?? Defaults.DefaultThinkingLevel;
 
         return new InitialModelResult
         {

@@ -197,14 +197,11 @@ public sealed class DefaultPackageCommandRunner : IPackageCommandRunner
         {
             cancellationToken.ThrowIfCancellationRequested();
             // 输出始终被捕获（不继承终端），所以 git 不能等待用户在 TUI 上输入密码/口令（#12236）。
-            var env = options.Env is null
-                ? new Dictionary<string, string?>(StringComparer.Ordinal)
-                : new Dictionary<string, string?>(options.Env, StringComparer.Ordinal);
-            if (string.Equals(command, "git", StringComparison.OrdinalIgnoreCase))
-            {
-                env.TryAdd("GIT_TERMINAL_PROMPT", "0");
-                env.TryAdd("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-            }
+            var env = string.Equals(command, "git", StringComparison.OrdinalIgnoreCase)
+                ? BuildNonInteractiveGitEnv(options.Env)
+                : options.Env is null
+                    ? new Dictionary<string, string?>(StringComparer.Ordinal)
+                    : new Dictionary<string, string?>(options.Env, StringComparer.Ordinal);
             var result = ChildProcess.SpawnSync(command, arguments, new SpawnSyncOptions
             {
                 Cwd = options.WorkingDirectory,
@@ -223,6 +220,32 @@ public sealed class DefaultPackageCommandRunner : IPackageCommandRunner
 
             return result.Stdout;
         });
+    }
+
+    /// <summary>
+    /// 非交互 git 子进程环境变量。保留调用方 <paramref name="baseEnv"/> 与当前进程已有的
+    /// <c>GIT_SSH_COMMAND</c>（自定义密钥/配置可能是连接主机必需的），未设置时才回退到
+    /// <c>ssh -o BatchMode=yes</c>。对应上游 <c>getNonInteractiveGitEnv</c>。
+    /// </summary>
+    internal static Dictionary<string, string?> BuildNonInteractiveGitEnv(
+        IReadOnlyDictionary<string, string?>? baseEnv = null,
+        Func<string, string?>? getProcessEnv = null)
+    {
+        var getEnv = getProcessEnv ?? Environment.GetEnvironmentVariable;
+        var env = baseEnv is null
+            ? new Dictionary<string, string?>(StringComparer.Ordinal)
+            : new Dictionary<string, string?>(baseEnv, StringComparer.Ordinal);
+        if (!env.ContainsKey("GIT_TERMINAL_PROMPT"))
+        {
+            env["GIT_TERMINAL_PROMPT"] = "0";
+        }
+
+        if (!env.ContainsKey("GIT_SSH_COMMAND"))
+        {
+            env["GIT_SSH_COMMAND"] = getEnv("GIT_SSH_COMMAND") ?? "ssh -o BatchMode=yes";
+        }
+
+        return env;
     }
 }
 

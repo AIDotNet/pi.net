@@ -320,6 +320,46 @@ public sealed class SdkTests
     }
 
     [Fact]
+    public void ResolveInitialModelFallbackMessage_PreservesBothSourcesWithoutDuplicates()
+    {
+        var model = Models("anthropic")[0];
+
+        // 无警告且选到模型：不输出多余文案
+        Assert.Null(Sdk.ResolveInitialModelFallbackMessage(null, null, model));
+
+        // 仅 findInitialModel 警告（句末已带句号）：用空格拼接 Using，不出现双句号
+        Assert.Equal(
+            "The Radius model catalog refresh timed out. Using anthropic/claude-opus-4-5",
+            Sdk.ResolveInitialModelFallbackMessage(null, "The Radius model catalog refresh timed out.", model));
+
+        // pre-pass 恢复失败警告 + 目录刷新警告：两者都保留
+        Assert.Equal(
+            "Could not restore model anthropic/x. The Radius model catalog refresh timed out. Using anthropic/claude-opus-4-5",
+            Sdk.ResolveInitialModelFallbackMessage(
+                "Could not restore model anthropic/x",
+                "The Radius model catalog refresh timed out.",
+                model));
+
+        // 动态会话模型交给 findInitialModel 重试成功后：调用方传 null prior，清掉旧的恢复失败警告
+        Assert.Null(Sdk.ResolveInitialModelFallbackMessage(null, null, model));
+        Assert.Equal(
+            "Could not restore model anthropic/x. Using anthropic/claude-opus-4-5",
+            Sdk.ResolveInitialModelFallbackMessage(
+                null,
+                "Could not restore model anthropic/x.",
+                model));
+
+        // 完全无可用模型：保留已有警告并附上 no-models 提示（对应上游 join(" ")）
+        var none = Sdk.ResolveInitialModelFallbackMessage(
+            "Could not restore model anthropic/x",
+            null,
+            model: null);
+        Assert.NotNull(none);
+        Assert.StartsWith("Could not restore model anthropic/x ", none, StringComparison.Ordinal);
+        Assert.EndsWith(AuthGuidance.FormatNoModelsAvailableMessage(), none, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void HasThinkingLevelChangeEntry_DetectsTheEntry()
     {
         Assert.False(Sdk.HasThinkingLevelChangeEntry([]));
