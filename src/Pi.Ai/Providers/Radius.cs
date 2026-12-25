@@ -3,6 +3,7 @@ using Pi.Ai.Auth;
 using Pi.Ai.Auth.OAuth;
 using Pi.Ai.Models;
 using Pi.Ai.Types;
+using Pi.Ai.Utils;
 
 namespace Pi.Ai.Providers;
 
@@ -16,6 +17,7 @@ namespace Pi.Ai.Providers;
 public sealed class RadiusProvider : IProvider, IImagesProvider, IClassifierProvider
 {
     private readonly IReadOnlyList<ModelSpec> _baseline;
+    private readonly string _origin;
 
     /// <summary>
     /// 本账号的网关目录；<c>null</c> 表示**尚未取得**任何目录（此时回落到基线目录）。
@@ -23,12 +25,16 @@ public sealed class RadiusProvider : IProvider, IImagesProvider, IClassifierProv
     /// </summary>
     private IReadOnlyList<ModelSpec>? _dynamic;
 
+    /// <summary>网关在认证后的 <c>/v1/config</c> 中为当前账号推荐的默认 chat 模型 id。</summary>
+    private string? _defaultModelId;
+
     public RadiusProvider(string id = "radius", string name = "Radius", string? gateway = null,
         HttpClient? httpClient = null)
     {
         Id = id;
         Name = name;
         Gateway = RadiusConfig.NormalizeGatewayUrl(gateway ?? RadiusConfig.DefaultRadiusGateway);
+        _origin = RadiusConfig.GatewayOrigin(Gateway);
         HttpClient = httpClient;
         _baseline = Gateway == RadiusConfig.NormalizeGatewayUrl(RadiusConfig.DefaultRadiusGateway)
             ? BuiltinCatalog.All("radius").Select(model => model with { Provider = id }).ToList()
@@ -60,6 +66,17 @@ public sealed class RadiusProvider : IProvider, IImagesProvider, IClassifierProv
     /// <summary>当前生效的全类别目录。对应 TS <c>getAllModels</c>。</summary>
     public IReadOnlyList<ModelSpec> GetAllModels() => ResolveModels(_baseline, _dynamic);
 
+    /// <summary>当前账户由网关推荐的默认 chat 模型 id（仅经网络认证刷新后有效）。</summary>
+    public string? GetDefaultModelId() => _defaultModelId;
+
+    public bool HasDynamicDefaultModel => true;
+
+    public IReadOnlyList<string> ChatApis => ["pi-messages"];
+
+    public IReadOnlyList<string> ClassifierApis => ["pi-decision"];
+
+    public IReadOnlyList<string> ImageApis => ["pi-image"];
+
     /// <summary>
     /// 对应 TS <c>getModels: () => dynamicModels ?? baselineModels</c>：网关目录**替换**随包基线目录，
     /// 而不是叠加在它之上。Radius 组织管理员可以停用模型，一旦取到目录，被停用的模型就不该从随包
@@ -79,48 +96,60 @@ public sealed class RadiusProvider : IProvider, IImagesProvider, IClassifierProv
     public Func<RefreshModelsContext, Task>? RefreshModels => RefreshModelsAsync;
 
     /// <summary>
-    /// 刷新动态目录（TS <c>refreshModels</c> 的三分支）：
-    /// ① 存储快照恢复（只更新内存——存储已持有这份目录，TS 的 <c>publish({ update })</c> 不带 <c>persist</c>）；
-    /// ② legacy 导入——pre-ModelsStore 实现把目录缓存在 OAuth 凭据扩展字段里，非空才导入并写回存储；
-    /// ③ 网络刷新——**无条件**覆盖（含空目录）：组织停用了全部模型时生效目录就是空。
+    /// 刷新动态目录（对应 TS <c>radius.ts</c>）：
+    /// ① 只恢复 <c>Source == origin</c> 的存储快照（防止跨网关复用缓存目录与 baseUrl），并清空内存默认推荐；
+    /// ② 网络刷新前校验 OAuth 凭据由当前网关签发，防止把一个网关的 token 发往另一个网关；
+    /// ③ 拉取 <c>/v1/config</c> 后无条件覆盖目录、写入 <c>Source = origin</c>，并更新 <c>defaultModel</c>。
     /// </summary>
     private async Task RefreshModelsAsync(RefreshModelsContext context)
     {
         var oauth = context.Credential as Credential.OAuth;
+        var stored = string.Equals(context.Stored?.Source, _origin, StringComparison.Ordinal)
+            ? context.Stored
+            : null;
+        var restored = stored?.Models
+            .Where(model => model.Provider == Id
+                && model.Type is ModelType.Chat or ModelType.Classifier or ModelType.Image)
+            .ToList();
 
-        if (context.Stored is not null)
+        // 磁盘缓存可能属于先前账号；只有本次认证网络刷新成功才更新推荐默认模型。
+        var published = await context.Publish(new ModelsPublication
         {
-            var restored = context.Stored.Models.Where(model => model.Provider == Id).ToList();
-            var applied = await context.Publish(new ModelsPublication
+            Update = () =>
             {
-                Update = () => _dynamic = restored,
-            }).ConfigureAwait(false);
-            if (!applied) return;
-        }
-        else if (oauth is not null)
+                if (restored is not null) _dynamic = restored;
+                _defaultModelId = null;
+            },
+        }).ConfigureAwait(false);
+        if (!published || !context.AllowNetwork || context.Signal.IsCancellationRequested) return;
+
+        if (oauth is not null)
         {
-            var legacy = RadiusProviderConfig.All(Id, oauth);
-            if (legacy.Count > 0)
+            try
             {
-                var applied = await context.Publish(new ModelsPublication
-                {
-                    Persist = new ModelsStoreEntry { Models = legacy, CheckedAt = NowMs() },
-                    Update = () => _dynamic = legacy,
-                }).ConfigureAwait(false);
-                if (!applied) return;
+                RadiusConfig.AssertCredentialGateway(oauth, Gateway);
+            }
+            catch (Exception error)
+            {
+                throw new ModelsError(ModelsErrorCode.OAuth, $"Model refresh failed for {Id}", error);
             }
         }
 
-        if (!context.AllowNetwork || context.Signal.IsCancellationRequested) return;
         var apiKey = oauth is not null ? oauth.Access : (context.Credential as Credential.ApiKey)?.Key;
+        if (string.IsNullOrEmpty(apiKey)) return;
+
         var config = await RadiusProviderConfig.LoadGatewayConfigAsync(Gateway, apiKey, HttpClient, context.Signal)
             .ConfigureAwait(false);
         if (context.Signal.IsCancellationRequested) return;
         var refreshed = RadiusProviderConfig.AllFromConfig(Id, config);
         await context.Publish(new ModelsPublication
         {
-            Persist = new ModelsStoreEntry { Models = refreshed, CheckedAt = NowMs() },
-            Update = () => _dynamic = refreshed,
+            Persist = new ModelsStoreEntry { Models = refreshed, CheckedAt = NowMs(), Source = _origin },
+            Update = () =>
+            {
+                _dynamic = refreshed;
+                _defaultModelId = config.DefaultModel;
+            },
         }).ConfigureAwait(false);
     }
 

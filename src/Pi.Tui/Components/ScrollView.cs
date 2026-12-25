@@ -57,6 +57,8 @@ public sealed class ScrollView : Container, ILayoutComponent, IScrollLayoutState
     private int _currentScrollTop;
     private int _contentHeight;
     private int _currentViewportHeight;
+    private ChildLines? _contentLines;
+    private ChildLinesAnchor? _resizeAnchor;
     private bool _followingEnd;
     private bool _followSuppressedAtEnd;
     private Action? _requestRenderCallback;
@@ -213,6 +215,7 @@ public sealed class ScrollView : Container, ILayoutComponent, IScrollLayoutState
             return;
         }
         var moved = next != _currentScrollTop;
+        if (moved) _resizeAnchor = null;
         _currentScrollTop = next;
         _followingEnd = nextFollowingEnd;
         _followSuppressedAtEnd = nextFollowSuppressedAtEnd;
@@ -236,6 +239,7 @@ public sealed class ScrollView : Container, ILayoutComponent, IScrollLayoutState
         var next = Math.Max(0, Math.Min(maxScrollTop, start + requested));
         var moved = next - start;
         var wasFollowingEnd = _followingEnd;
+        if (moved != 0) _resizeAnchor = null;
         _currentScrollTop = next;
         _followingEnd = FollowEnd && next == maxScrollTop;
         _followSuppressedAtEnd = false;
@@ -259,6 +263,7 @@ public sealed class ScrollView : Container, ILayoutComponent, IScrollLayoutState
         _followSuppressedAtEnd = false;
         if (changed)
         {
+            _resizeAnchor = null;
             MarkScrollbarActivity();
             _requestRenderCallback?.Invoke();
         }
@@ -273,6 +278,7 @@ public sealed class ScrollView : Container, ILayoutComponent, IScrollLayoutState
         _followSuppressedAtEnd = false;
         if (changed)
         {
+            _resizeAnchor = null;
             MarkScrollbarActivity();
             _requestRenderCallback?.Invoke();
         }
@@ -283,8 +289,41 @@ public sealed class ScrollView : Container, ILayoutComponent, IScrollLayoutState
         _contentHeight = Math.Max(0, contentHeight);
         _currentViewportHeight = Math.Max(0, viewportHeight);
         _requestRenderCallback = requestRender;
+        var previousContent = _contentLines;
+        var rendered = ChildLines.GetRendered(_child);
+        var content = rendered is not null && rendered.Height == _contentHeight ? rendered : null;
         var maxScrollTop = Math.Max(0, _contentHeight - _currentViewportHeight);
-        _currentScrollTop = _followingEnd ? maxScrollTop : Math.Max(0, Math.Min(_currentScrollTop, maxScrollTop));
+
+        ChildLinesAnchor? anchor = null;
+        if (_followingEnd)
+        {
+            _currentScrollTop = maxScrollTop;
+        }
+        else
+        {
+            var scrollTop = _currentScrollTop;
+            // 终端宽度改变会触发内容重新折行，通过可见文本锚点保持当前阅读位置（#13299）。
+            if (content is not null && previousContent is not null && content.Width != previousContent.Width)
+            {
+                anchor = _resizeAnchor ?? previousContent.AnchorAt(scrollTop);
+                var row = anchor is not null ? content.RowOf(anchor) : null;
+                if (row is { } mappedRow)
+                {
+                    scrollTop = mappedRow;
+                }
+                else
+                {
+                    anchor = null;
+                }
+            }
+
+            _currentScrollTop = Math.Max(0, Math.Min(scrollTop, maxScrollTop));
+            if (anchor is not null && _currentScrollTop == maxScrollTop)
+            {
+                _followSuppressedAtEnd = true;
+            }
+        }
+
         if (_currentScrollTop < maxScrollTop)
         {
             _followSuppressedAtEnd = false;
@@ -293,6 +332,25 @@ public sealed class ScrollView : Container, ILayoutComponent, IScrollLayoutState
         {
             _followingEnd = true;
         }
+
+        if (_followingEnd)
+        {
+            _contentLines = null;
+            _resizeAnchor = null;
+        }
+        else
+        {
+            _contentLines = content;
+            if (anchor is not null)
+            {
+                _resizeAnchor = anchor;
+            }
+            else if (!ReferenceEquals(content, previousContent))
+            {
+                _resizeAnchor = null;
+            }
+        }
+
         if (_contentHeight <= _currentViewportHeight)
         {
             HideTransientScrollbar();

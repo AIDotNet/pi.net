@@ -269,6 +269,35 @@ public static class Sdk
             ? fallbackMessage
             : $"{fallbackMessage}. Using {model.Provider}/{model.Id}";
 
+    /// <summary>
+    /// 合并 pre-pass 会话恢复警告与 <c>findInitialModel</c> 警告，并按上游 <c>sdk.ts</c> 追加
+    /// <c>formatNoModelsAvailableMessage</c>（无模型）或 <c>Using provider/id</c>（兜底成功）。
+    /// 调用方在已将 <c>SessionModel</c> 交给 <c>findInitialModel</c> 重试时应传空 <paramref name="priorRestoreFallback"/>，
+    /// 因为此时 <paramref name="initialFallback"/> 已包含恢复失败警告。
+    /// </summary>
+    public static string? ResolveInitialModelFallbackMessage(
+        string? priorRestoreFallback,
+        string? initialFallback,
+        ModelSpec? model)
+    {
+        var combined = string.IsNullOrEmpty(initialFallback)
+            ? priorRestoreFallback
+            : string.IsNullOrEmpty(priorRestoreFallback)
+                ? initialFallback
+                : $"{priorRestoreFallback}. {initialFallback}";
+
+        if (model is null)
+        {
+            var noModels = AuthGuidance.FormatNoModelsAvailableMessage();
+            return string.IsNullOrEmpty(combined) ? noModels : $"{combined} {noModels}";
+        }
+
+        if (string.IsNullOrEmpty(combined)) return null;
+        return combined.EndsWith('.')
+            ? $"{combined} Using {model.Provider}/{model.Id}"
+            : $"{combined}. Using {model.Provider}/{model.Id}";
+    }
+
     /// <summary>分支上是否存在 <c>thinking_level_change</c> 条目。对应 TS <c>hasThinkingEntry</c>。</summary>
     public static bool HasThinkingLevelChangeEntry(IReadOnlyList<SessionEntry> branch)
         => branch.Any(entry => entry is ThinkingLevelChangeEntry);
@@ -554,10 +583,14 @@ public static class Sdk
 
         if (model is null)
         {
+            var retryDynamicSessionModel = hasExistingSession
+                && sessionModel is not null
+                && modelRuntime.GetProvider(sessionModel.Provider)?.HasDynamicDefaultModel == true;
             var initial = await ModelResolver.FindInitialModelAsync(new InitialModelOptions
             {
                 ScopedModels = [],
                 IsContinuing = hasExistingSession,
+                SessionModel = retryDynamicSessionModel ? (sessionModel!.Provider, sessionModel.ModelId) : null,
                 DefaultProvider = settingsManager.GetDefaultProvider(),
                 DefaultModelId = settingsManager.GetDefaultModel(),
                 DefaultThinkingLevel = ThinkingLevels.Parse(settingsManager.GetDefaultThinkingLevel()),
@@ -565,14 +598,8 @@ public static class Sdk
                 Runtime = modelRuntime,
             }).ConfigureAwait(false);
             model = initial.Model;
-            if (model is null)
-            {
-                modelFallbackMessage = AuthGuidance.FormatNoModelsAvailableMessage();
-            }
-            else if (modelFallbackMessage is not null)
-            {
-                modelFallbackMessage = AppendFallbackModel(modelFallbackMessage, model);
-            }
+            var priorFallback = retryDynamicSessionModel ? null : modelFallbackMessage;
+            modelFallbackMessage = ResolveInitialModelFallbackMessage(priorFallback, initial.FallbackMessage, model);
         }
 
         var thinkingLevel = ResolveThinkingLevel(
@@ -727,9 +754,19 @@ public static class Sdk
             return runner.EmitBeforeProviderRequestAsync(payload);
         }
 
-        async Task HandleProviderResponseAsync(ProviderResponse response)
+        AgentSession session = null!;
+
+        async Task HandleProviderResponseAsync(ProviderResponse response, ModelSpec responseModel)
         {
+            var billingWarning = session is not null
+                ? Billing.HandleBillingResponse(session, responseModel, response)
+                : null;
             var runner = extensionRunnerRef.Current;
+            if (billingWarning is not null)
+            {
+                runner?.GetUIContext().Notify(billingWarning, "warning");
+            }
+
             if (runner is null || !runner.HasHandlers(ExtensionEventNames.AfterProviderResponse))
             {
                 return;
@@ -791,7 +828,7 @@ public static class Sdk
             },
             OnPayload = async (payload, _) =>
                 await TransformProviderPayloadAsync(payload).ConfigureAwait(false) as JsonObject ?? payload,
-            OnResponse = (response, _) => HandleProviderResponseAsync(response),
+            OnResponse = (response, responseModel) => HandleProviderResponseAsync(response, responseModel),
             OnProviderStreamEvent = HandleProviderStreamEventAsync,
             SessionId = sessionManager.GetSessionId(),
             TransformContext = (messages, _) =>
@@ -828,7 +865,7 @@ public static class Sdk
             sessionManager.AppendThinkingLevelChange(ThinkingLevels.ToText(thinkingLevel));
         }
 
-        var session = new AgentSession(new AgentSessionConfig
+        session = new AgentSession(new AgentSessionConfig
         {
             Agent = agent,
             SessionManager = sessionManager,

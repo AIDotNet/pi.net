@@ -325,7 +325,7 @@ public Task<ToolExecutionResult> ExecuteToolAsync(
         Assert.Equal("image/png", image.MimeType);
         Assert.Equal(Convert.ToBase64String(bytes), image.Data);
         Assert.Equal("image", Assert.Single(run.Result.Diagnostics!).Code);
-        Assert.Equal("Read image file [image/png].", run.DiagnosticText);
+        Assert.Equal("Read image file photo.png [image/png].", run.DiagnosticText);
     }
 
     [Fact]
@@ -433,7 +433,7 @@ public Task<ToolExecutionResult> ExecuteToolAsync(
 
         Assert.False(run.Result.IsError);
         // #12131：诊断文本不再提模型的图片能力，避免切换模型后会话里留下错误说明。
-        Assert.Equal("Read image file [image/png].", run.DiagnosticText);
+        Assert.Equal("Read image file photo.png [image/png].", run.DiagnosticText);
         // 描述里仍列出无条件支持的格式。
         Assert.Contains("jpg, png, gif, webp", ReadTool.Create().Description);
         Assert.Contains("jpg, png, gif, webp, bmp", ReadTool.Create(new FixedProcessor(null)).Description);

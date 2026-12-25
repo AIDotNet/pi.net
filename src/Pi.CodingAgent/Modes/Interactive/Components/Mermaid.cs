@@ -213,6 +213,11 @@ public static partial class Mermaid
                 return markdown;
             }
 
+            if (!markdown.Contains("mermaid", StringComparison.OrdinalIgnoreCase))
+            {
+                return markdown;
+            }
+
             var builder = new StringBuilder();
             foreach (var token in MarkedLexer.Lex(markdown))
             {

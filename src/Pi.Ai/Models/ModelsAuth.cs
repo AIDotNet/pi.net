@@ -389,14 +389,18 @@ public sealed partial class Models
         var apiKey = provider.Auth?.ApiKey;
         if (apiKey is null) return null;
 
-        var result = await AuthResolve.ResolveProviderAuthAsync(
-            provider.Id,
-            provider.Auth!,
-            _credentials,
-            _authContext,
-            new AuthResolutionOverrides { Signal = signal },
-            signal).ConfigureAwait(false);
-        return result is null ? null : new AuthCheck { Source = result.Source, Type = CredentialKind.ApiKey };
+        // 用前面已经读出的凭据解析，不能再读存储：并发写入的过期 OAuth 凭据绝不能在只读检查里触发刷新（#11692）。
+        try
+        {
+            var result = await apiKey.ResolveAsync(credential as Credential.ApiKey, _authContext, signal)
+                .ConfigureAwait(false);
+            return result is null ? null : new AuthCheck { Source = result.Source, Type = CredentialKind.ApiKey };
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw new ModelsError(ModelsErrorCode.Auth,
+                $"API key auth failed for provider {provider.Id}", error);
+        }
     }
 
     /// <summary>检查 provider 是否有完整认证配置（不刷新 OAuth）。对应 TS <c>checkAuth()</c>。</summary>

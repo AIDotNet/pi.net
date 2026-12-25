@@ -33,6 +33,8 @@ public static class ApiRegistry
     private static readonly object Gate = new();
     private static readonly Dictionary<string, RegisteredProvider> Registry = new(StringComparer.Ordinal);
 
+    static ApiRegistry() => RegisterBuiltInApiProviders();
+
     /// <summary>注册 API 实现（同 api 覆盖）。</summary>
     public static void RegisterApiProvider(ApiProvider provider, string? sourceId = null)
     {
@@ -75,20 +77,29 @@ public static class ApiRegistry
     /// </summary>
     public static void RegisterBuiltInApiProviders()
     {
-        foreach (var (api, provider) in BuiltInApis())
+        lock (Gate)
         {
-            if (GetApiProvider(api) is null)
+            foreach (var (api, provider) in BuiltInApis())
             {
-                RegisterApiProvider(provider);
+                if (!Registry.ContainsKey(api))
+                {
+                    Registry[api] = new RegisteredProvider(provider, null);
+                }
             }
         }
     }
 
-    /// <summary>重置注册表并重新注册内建实现。对应 TS <c>resetApiProviders</c>。</summary>
+    /// <summary>重置注册表并重新注册内建实现（持锁原子完成，避免并发读取观测到空表）。对应 TS <c>resetApiProviders</c>。</summary>
     public static void ResetApiProviders()
     {
-        ClearApiProviders();
-        RegisterBuiltInApiProviders();
+        lock (Gate)
+        {
+            Registry.Clear();
+            foreach (var (api, provider) in BuiltInApis())
+            {
+                Registry[api] = new RegisteredProvider(provider, null);
+            }
+        }
     }
 
     private static IEnumerable<(string Api, ApiProvider Provider)> BuiltInApis()

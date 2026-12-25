@@ -88,12 +88,52 @@ public static class FindTool
     /// </summary>
     public static string RelativizeFindResultPath(string resultPath, string searchPath)
     {
+        var isWindowsPath = NodePath.IsWindows || LooksWindowsDrivePath(resultPath) || LooksWindowsDrivePath(searchPath);
         var hadTrailingSeparator =
             resultPath.EndsWith(Path.DirectorySeparatorChar)
-            || (Path.DirectorySeparatorChar == '\\' && resultPath.EndsWith('/'));
-        var relativePath = Path.IsPathRooted(resultPath) ? Path.GetRelativePath(searchPath, resultPath) : resultPath;
-        var posixPath = relativePath.Replace(Path.DirectorySeparatorChar, '/');
+            || (isWindowsPath && (resultPath.EndsWith('/') || resultPath.EndsWith('\\')));
+        string relativePath;
+        if (isWindowsPath && !NodePath.IsWindows)
+        {
+            relativePath = LooksWindowsDrivePath(resultPath)
+                ? RelativizeWindowsPath(searchPath, resultPath)
+                : resultPath;
+        }
+        else
+        {
+            relativePath = Path.IsPathRooted(resultPath) ? Path.GetRelativePath(searchPath, resultPath) : resultPath;
+        }
+
+        var posixPath = isWindowsPath
+            ? relativePath.Replace('\\', '/')
+            : relativePath.Replace(Path.DirectorySeparatorChar, '/');
         return hadTrailingSeparator && !posixPath.EndsWith('/') ? $"{posixPath}/" : posixPath;
+    }
+
+    private static bool LooksWindowsDrivePath(string path) =>
+        path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':';
+
+    private static string RelativizeWindowsPath(string fromPath, string toPath)
+    {
+        var fromParts = fromPath.Replace('\\', '/').TrimEnd('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var toParts = toPath.Replace('\\', '/').TrimEnd('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (fromParts.Length == 0 || toParts.Length == 0
+            || !string.Equals(fromParts[0], toParts[0], StringComparison.OrdinalIgnoreCase))
+        {
+            return toPath.Replace('\\', '/');
+        }
+
+        var common = 1;
+        while (common < fromParts.Length && common < toParts.Length
+            && string.Equals(fromParts[common], toParts[common], StringComparison.OrdinalIgnoreCase))
+        {
+            common++;
+        }
+
+        var up = Enumerable.Repeat("..", fromParts.Length - common);
+        var down = toParts.Skip(common);
+        var combined = up.Concat(down).ToArray();
+        return combined.Length == 0 ? "." : string.Join('/', combined);
     }
 
     private static string BuildResultOutput(
@@ -149,7 +189,29 @@ public static class FindTool
                 var searchDir = ToolArgs.GetString(args, "path");
                 var limit = ToolArgs.GetInt(args, "limit");
 
-                var searchPath = ToolPathUtils.ResolveToCwd(searchDir ?? ".", ToolContexts.ResolveCwd(ctx, cwd));
+                var lookup = await ToolPathUtils.FindExistingAsync<string>(
+                    ToolPathUtils.ReadCandidates(searchDir ?? ".", ToolContexts.ResolveCwd(ctx, cwd)),
+                    customOps is not null
+                        ? async candidatePath =>
+                        {
+                            var exists = await customOps.ExistsAsync(candidatePath).ConfigureAwait(false);
+                            return exists ? (true, "exists") : (false, (string?)null);
+                        }
+                        : ToolPathUtils.LocalEntryProbeAsync,
+                    signal).ConfigureAwait(false);
+                signal.ThrowIfCancellationRequested();
+                if (lookup is PathLookup<string>.Failed failed)
+                {
+                    throw ToolPathUtils.LookupFailure(failed.Candidate, failed.Error);
+                }
+
+                var searchPath = lookup switch
+                {
+                    PathLookup<string>.Found found => found.Candidate.AbsolutePath,
+                    PathLookup<string>.Unchecked uncheckedCandidate => uncheckedCandidate.Candidate.AbsolutePath,
+                    PathLookup<string>.Missing missing => missing.Candidate.AbsolutePath,
+                    _ => ToolPathUtils.ResolveToCwd(searchDir ?? ".", ToolContexts.ResolveCwd(ctx, cwd)),
+                };
                 // 上游 1.5.1 #7121：fd 把 --max-results 0 当无限，低于 1 的 limit 一律按 1 处理。
                 var effectiveLimit = Math.Max(1, limit ?? DefaultLimit);
                 signal.ThrowIfCancellationRequested();
@@ -157,7 +219,9 @@ public static class FindTool
                 // If custom operations provide glob(), use that instead of fd.
                 if (customOps is not null)
                 {
-                    if (!await customOps.ExistsAsync(searchPath).ConfigureAwait(false))
+                    if (lookup is PathLookup<string>.Missing
+                        || (lookup is PathLookup<string>.Unchecked
+                            && !await customOps.ExistsAsync(searchPath).ConfigureAwait(false)))
                     {
                         throw new InvalidOperationException($"Path not found: {searchPath}");
                     }

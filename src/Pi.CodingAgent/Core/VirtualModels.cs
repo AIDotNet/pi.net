@@ -359,6 +359,10 @@ internal abstract class VirtualModelsProviderBase : IProvider, IImagesProvider, 
         ModelSpec model, IReadOnlyList<ChatMessage> context, IReadOnlyDictionary<string, object?>? options = null)
         => VirtualModels.UnroutedStream(model);
 
+    public virtual bool SupportsImages => false;
+
+    public virtual bool SupportsClassification => false;
+
     public Task<AssistantImages> GenerateImagesAsync(ModelSpec model, ImagesContext context,
         ImagesOptions? options, CancellationToken cancellationToken)
         => throw new ModelsError(ModelsErrorCode.Provider,
@@ -406,6 +410,20 @@ internal sealed class VirtualModelsProvider : VirtualModelsProviderBase
     }
 
     public override string? BaseUrl => _inner.BaseUrl;
+
+    public override bool SupportsImages => _inner.SupportsImages;
+
+    public override bool SupportsClassification => _inner.SupportsClassification;
+
+    public IReadOnlyList<string>? ChatApis => _inner.ChatApis;
+
+    public IReadOnlyList<string>? ClassifierApis => _inner.ClassifierApis;
+
+    public IReadOnlyList<string>? ImageApis => _inner.ImageApis;
+
+    public bool HasDynamicDefaultModel => _inner.HasDynamicDefaultModel;
+
+    public string? GetDefaultModelId() => _inner.GetDefaultModelId();
 
     /// <summary>Physical models, i.e. the ones a virtual model does not hide.</summary>
     private List<ModelSpec> Physical(IReadOnlyList<ModelSpec> models) => models

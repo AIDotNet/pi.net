@@ -94,7 +94,10 @@ public sealed record RemoteInfo(
     string Separator,
     string Cwd,
     IReadOnlyDictionary<string, string> DriveCwds,
-    long Pid);
+    long Pid,
+    string? DataHome = null,
+    string? Exe = null,
+    IReadOnlyList<string>? Features = null);
 
 /// <summary>一次请求的应答。对应 TS <c>Reply</c>。</summary>
 public sealed class Reply
@@ -163,11 +166,14 @@ public sealed partial class Connection : IDisposable
     private const uint MaxFrame = 16 * 1024 * 1024;
     private const int PingIntervalMs = 5000;
 
-    /// <summary>守护进程每五秒 ping 一次；静默超过此值即视为连接已断。</summary>
+    /// <summary>守护进程每五秒 ping 一次；<c>hello</c> 之后静默超过此值即视为连接已断。</summary>
     private const long SilenceLimitMs = 30_000;
 
     /// <summary>启动守护进程并收到 <c>hello</c> 的时限。</summary>
     private const int StartTimeoutMs = 60_000;
+
+    /// <summary>Windows 上关闭 stdin 后给守护进程清理子进程并退出的宽限时间。</summary>
+    private const int StopGraceMs = 2_000;
 
     private readonly ConnectionOptions _options;
     private Session? _session;
@@ -383,7 +389,8 @@ public sealed partial class Connection : IDisposable
             _ =>
             {
                 Write(session, Frame(Ping, 0, new JsonObject()));
-                if (Environment.TickCount64 - session.LastSeen > SilenceLimitMs)
+                // 只在 hello 完成后才启用 30s 静默检测；启动阶段由 60s StartTimeoutMs 负责，避免慢启动远端/VM 被误杀。
+                if (session.Ready && Environment.TickCount64 - session.LastSeen > SilenceLimitMs)
                 {
                     Teardown(session, Lost("pi-env connection timed out"));
                 }
@@ -469,7 +476,40 @@ public sealed partial class Connection : IDisposable
 
         try
         {
-            if (!session.Process.HasExited) session.Process.Kill();
+            if (!session.Process.HasExited)
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    // Windows 没有 SIGTERM：先关 stdin 让守护进程自行收尾，宽限后再强杀。
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using var graceCts = new CancellationTokenSource(StopGraceMs);
+                            await session.Process.WaitForExitAsync(graceCts.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            try
+                            {
+                                if (!session.Process.HasExited) session.Process.Kill();
+                            }
+                            catch (Exception)
+                            {
+                                // 进程可能已退出。
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            // 进程可能已退出或已释放。
+                        }
+                    });
+                }
+                else
+                {
+                    session.Process.Kill();
+                }
+            }
         }
         catch (Exception)
         {
@@ -646,6 +686,16 @@ public sealed partial class Connection : IDisposable
             }
         }
 
+        List<string>? features = null;
+        if (json["features"] is JsonArray featureArray)
+        {
+            features = [];
+            foreach (var item in featureArray)
+            {
+                if (item is JsonValue entry && entry.TryGetValue<string>(out var feature)) features.Add(feature);
+            }
+        }
+
         return new RemoteInfo(
             EnvJson.Long(json, "protocol") ?? 0,
             EnvJson.Str(json, "version") ?? "",
@@ -656,7 +706,10 @@ public sealed partial class Connection : IDisposable
             EnvJson.Str(json, "separator") ?? "/",
             EnvJson.Str(json, "cwd") ?? "",
             drives,
-            EnvJson.Long(json, "pid") ?? 0);
+            EnvJson.Long(json, "pid") ?? 0,
+            DataHome: EnvJson.Str(json, "dataHome"),
+            Exe: EnvJson.Str(json, "exe"),
+            Features: features);
     }
 
     /// <summary>连接失败或已结束；重新启动后请求可能成功。对应 TS <c>lost</c>。</summary>

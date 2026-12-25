@@ -633,7 +633,7 @@ public sealed partial class DefaultPackageManager
             arguments,
             workingDirectory: installedPath,
             timeoutMs: NetworkTimeoutMs,
-            env: new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0" },
+            env: DefaultPackageCommandRunner.BuildNonInteractiveGitEnv(),
             cancellationToken: cancellationToken);
 
     private async Task UpdateGitAsync(

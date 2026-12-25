@@ -1190,6 +1190,48 @@ public static class ProviderComposer
         /// <summary>v1.5.1 #11679：见 ctor 的组合判定。</summary>
         public string? RefreshModelsAuth => _refreshModelsAuth;
 
+        public IReadOnlyList<string>? ChatApis => _base?.ChatApis;
+
+        public IReadOnlyList<string>? ClassifierApis => _base?.ClassifierApis;
+
+        public IReadOnlyList<string>? ImageApis => _base?.ImageApis;
+
+        public bool HasDynamicDefaultModel
+            => _extension?.GetDefaultModelId is not null || _base?.HasDynamicDefaultModel == true;
+
+        public string? GetDefaultModelId()
+        {
+            if (_extension?.GetDefaultModelId is { } extensionDefault)
+            {
+                try
+                {
+                    var id = extensionDefault();
+                    if (id is not null) return id;
+                }
+                catch
+                {
+                    // 扩展抛错不应掩盖 base provider 的推荐默认模型（上游 1.11.0）。
+                }
+            }
+
+            return _base?.GetDefaultModelId();
+        }
+
+        public bool SupportsImages
+            => _base?.SupportsImages == true
+                || _extension?.Images is { Count: > 0 }
+                || HoldsModelType(ModelType.Image);
+
+        public bool SupportsClassification
+            => _base?.SupportsClassification == true
+                || _extension?.Classifiers is { Count: > 0 }
+                || HoldsModelType(ModelType.Classifier);
+
+        private bool HoldsModelType(ModelType type)
+            => (_config?.Models?.Any(entry => ParseModelType(entry.Type) == type) == true)
+                || (_extension?.Models?.Any(entry => entry.Type == type) == true)
+                || _extension?.RefreshModels is not null;
+
         // ------------------------------------------------------------------ catalog
 
         /// <summary>当前生效的扩展配置（刷新后模型列表被替换）。</summary>
@@ -1315,7 +1357,7 @@ public static class ProviderComposer
                     return Task.FromResult(extensionStream(model, new TranscriptContext(context), options));
                 }
 
-                if (_base is not null && SupportsBaseApi(model))
+                if (_base is not null && BaseImplements(model))
                 {
                     return Task.FromResult(simple
                         ? _base.StreamSimple(model, context, options)
@@ -1338,9 +1380,21 @@ public static class ProviderComposer
                     CancellationToken.None));
             }, signal: LazyStream.SignalOf(options));
 
-        /// <summary>TS <c>supportsBaseApi</c>：base 的 chat 目录里是否有同 api 的模型。</summary>
-        private bool SupportsBaseApi(ModelSpec model)
-            => _base is not null && _base.GetModels().Any(entry => entry.Api == model.Api);
+        /// <summary>
+        /// 上游 1.11.0 <c>baseImplements</c>：base 显式声明了该类型的 API 列表，或目录里已有同类型同 API 的模型。
+        /// </summary>
+        private bool BaseImplements(ModelSpec model)
+        {
+            if (_base is null) return false;
+            var listed = model.Type switch
+            {
+                ModelType.Image => _base.ImageApis,
+                ModelType.Classifier => _base.ClassifierApis,
+                _ => _base.ChatApis,
+            };
+            if (listed is not null && listed.Contains(model.Api, StringComparer.Ordinal)) return true;
+            return _base.GetAllModels().Any(entry => entry.Type == model.Type && entry.Api == model.Api);
+        }
 
         // ------------------------------------------------------------------ deferred
 
@@ -1364,6 +1418,8 @@ public static class ProviderComposer
         public Task<AssistantImages> GenerateImagesAsync(ModelSpec model, ImagesContext context,
             ImagesOptions? options, CancellationToken cancellationToken)
         {
+            Pi.Ai.Providers.Images.RegisterBuiltins.RegisterAll();
+
             var extensionImages = _extension?.Images;
             if (extensionImages is not null
                 && extensionImages.TryGetValue(model.Api, out var implementation)
@@ -1372,15 +1428,20 @@ public static class ProviderComposer
                 return implementation.GenerateImages(model, context, options, cancellationToken);
             }
 
-            if (_base is IImagesProvider baseImages)
+            if (_base is IImagesProvider baseImages && _base.SupportsImages && BaseImplements(model))
             {
                 return baseImages.GenerateImagesAsync(model, context, options, cancellationToken);
             }
 
+            if (SupportsImages && Pi.Ai.ImagesApiRegistry.Get(model.Api) is { } builtinImages)
+            {
+                return builtinImages.GenerateImagesAsync(model, context, options, cancellationToken);
+            }
+
             var aborted = options?.Signal.IsCancellationRequested == true;
-            // TS：base 没有 generateImages 且扩展未声明任何 images 时该成员不存在，
+            // TS：base 没有 generateImages、扩展未声明 images 且无 image 模型时该成员不存在，
             // 于是 Models.generateImages 报「does not support image generation」。
-            return Task.FromResult(extensionImages is null or { Count: 0 }
+            return Task.FromResult(!SupportsImages
                 ? ModelOperations.ImageErrorResult(model, new ModelsError(ModelsErrorCode.Provider,
                     $"Provider {_providerId} does not support image generation"), aborted)
                 : ModelOperations.ImageErrorResult(model, new ModelsError(ModelsErrorCode.Provider,
@@ -1390,6 +1451,8 @@ public static class ProviderComposer
         public Task<ClassifierResult> ClassifyAsync(ModelSpec model, ClassifierContext context,
             ClassifierOptions? options, CancellationToken cancellationToken)
         {
+            Pi.Ai.Providers.Classifiers.RegisterBuiltins.RegisterAll();
+
             var extensionClassifiers = _extension?.Classifiers;
             if (extensionClassifiers is not null
                 && extensionClassifiers.TryGetValue(model.Api, out var implementation)
@@ -1398,13 +1461,18 @@ public static class ProviderComposer
                 return implementation.Classify(model, context, options, cancellationToken);
             }
 
-            if (_base is IClassifierProvider baseClassifier)
+            if (_base is IClassifierProvider baseClassifier && _base.SupportsClassification && BaseImplements(model))
             {
                 return baseClassifier.ClassifyAsync(model, context, options, cancellationToken);
             }
 
+            if (SupportsClassification && Pi.Ai.ClassifierApiRegistry.Get(model.Api) is { } builtinClassifier)
+            {
+                return builtinClassifier.ClassifyAsync(model, context, options, cancellationToken);
+            }
+
             var aborted = options?.Signal.IsCancellationRequested == true;
-            return Task.FromResult(extensionClassifiers is null or { Count: 0 }
+            return Task.FromResult(!SupportsClassification
                 ? ModelOperations.ClassifierErrorResult(model, new ModelsError(ModelsErrorCode.Provider,
                     $"Provider {_providerId} does not support classification"), aborted)
                 : ModelOperations.ClassifierErrorResult(model, new ModelsError(ModelsErrorCode.Provider,

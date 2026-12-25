@@ -18,7 +18,9 @@ public class SessionWorkerProcessE2ETests
     [Fact]
     public async Task InternalProcessEntry_UsesSqliteHarnessAcrossWorkerRestarts()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"pi-worker-process-{Guid.NewGuid():N}");
+        // macOS Unix socket sun_path 上限 104 字节，/var/folders/.../T/ + 32 字符 GUID 会超限。
+        var tempBase = OperatingSystem.IsMacOS() ? "/tmp" : Path.GetTempPath();
+        var root = Path.Combine(tempBase, $"pi-wp-{Guid.NewGuid().ToString("N")[..12]}");
         Directory.CreateDirectory(root);
         var cwd = Path.Combine(root, "cwd");
         var agentDir = Path.Combine(root, "agent");

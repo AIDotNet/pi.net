@@ -141,6 +141,12 @@ public static class ProviderFactory
 
         public string? GetDefaultModelId() => _input.GetDefaultModelId?.Invoke();
 
+        public bool HasDynamicDefaultModel => _input.GetDefaultModelId is not null;
+
+        public bool SupportsImages => _images is { Count: > 0 };
+
+        public bool SupportsClassification => _classifiers is { Count: > 0 };
+
         public IReadOnlyList<ModelSpec> FilterModels(IReadOnlyList<ModelSpec> models, Credential? credential)
             => _input.FilterModels?.Invoke(models, credential) ?? models;
 

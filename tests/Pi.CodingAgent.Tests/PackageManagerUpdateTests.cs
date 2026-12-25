@@ -221,6 +221,79 @@ public sealed class PackageManagerUpdateTests : IDisposable
     }
 
     [Fact]
+    public void BuildNonInteractiveGitEnv_PreservesUserSshCommand()
+    {
+        // 未设置：回退 ssh -o BatchMode=yes
+        var defaults = DefaultPackageCommandRunner.BuildNonInteractiveGitEnv(getProcessEnv: _ => null);
+        Assert.Equal("ssh -o BatchMode=yes", defaults["GIT_SSH_COMMAND"]);
+        Assert.Equal("0", defaults["GIT_TERMINAL_PROMPT"]);
+
+        // 进程环境已有自定义 GIT_SSH_COMMAND：必须保留（上游 getNonInteractiveGitEnv）；
+        // GIT_TERMINAL_PROMPT 仍强制为 0，避免父进程设的 1 让 git 在 TUI 上弹提示
+        var fromProcess = DefaultPackageCommandRunner.BuildNonInteractiveGitEnv(
+            getProcessEnv: key => key switch
+            {
+                "GIT_SSH_COMMAND" => "ssh -i ~/.ssh/work_key",
+                "GIT_TERMINAL_PROMPT" => "1",
+                _ => null,
+            });
+        Assert.Equal("ssh -i ~/.ssh/work_key", fromProcess["GIT_SSH_COMMAND"]);
+        Assert.Equal("0", fromProcess["GIT_TERMINAL_PROMPT"]);
+
+        // 调用方显式传入 options.Env 时优先级最高
+        var fromCaller = DefaultPackageCommandRunner.BuildNonInteractiveGitEnv(
+            new Dictionary<string, string?> { ["GIT_SSH_COMMAND"] = "ssh -F custom.conf" },
+            key => key == "GIT_SSH_COMMAND" ? "ssh -i ~/.ssh/work_key" : null);
+        Assert.Equal("ssh -F custom.conf", fromCaller["GIT_SSH_COMMAND"]);
+    }
+
+    [Fact]
+    public async Task CheckForAvailableUpdatesAsync_GitRemoteCallsUseNonInteractiveSshEnv()
+    {
+        var (cwd, agentDir, settings) = NewEnvironment();
+        const string gitSource = "https://github.com/acme/repo.git";
+        settings.SetPackages([JsonValue.Create(gitSource)]);
+        var runner = new FakeRunner(call =>
+        {
+            if (call.Command == "git" && call.Arguments.SequenceEqual(["rev-parse", "HEAD"]))
+            {
+                return Task.FromResult(new string('a', 40));
+            }
+
+            if (call.Command == "git"
+                && call.Arguments.SequenceEqual(["rev-parse", "--abbrev-ref", "@{upstream}"]))
+            {
+                return Task.FromResult("origin/main");
+            }
+
+            if (call.Command == "git"
+                && call.Arguments.SequenceEqual(["ls-remote", "origin", "refs/heads/main"]))
+            {
+                return Task.FromResult($"{new string('b', 40)}\trefs/heads/main\n");
+            }
+
+            throw new InvalidOperationException(
+                $"Unexpected command: {call.Command} {string.Join(' ', call.Arguments)}");
+        });
+        var manager = new DefaultPackageManager(settings, cwd, agentDir, commandRunner: runner);
+        Directory.CreateDirectory(manager.GetGitInstallPath(DefaultPackageManager.ParseSource(gitSource), "user"));
+
+        await manager.CheckForAvailableUpdatesAsync();
+
+        var remoteCalls = runner.Calls
+            .Where(call => call.Command == "git" && call.Arguments.FirstOrDefault() == "ls-remote")
+            .ToList();
+        Assert.NotEmpty(remoteCalls);
+        var expectedSsh = Environment.GetEnvironmentVariable("GIT_SSH_COMMAND") ?? "ssh -o BatchMode=yes";
+        foreach (var call in remoteCalls)
+        {
+            Assert.NotNull(call.Options.Env);
+            Assert.Equal(expectedSsh, call.Options.Env!["GIT_SSH_COMMAND"]);
+            Assert.Equal("0", call.Options.Env["GIT_TERMINAL_PROMPT"]);
+        }
+    }
+
+    [Fact]
     public async Task UpdateAsync_ResetsGitCheckoutAndReinstallsDependencies()
     {
         var (cwd, agentDir, settings) = NewEnvironment();

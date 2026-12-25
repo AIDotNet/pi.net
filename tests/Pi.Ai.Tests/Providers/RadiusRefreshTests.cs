@@ -64,6 +64,7 @@ public class RadiusRefreshTests
                 Model("foreign", provider: "other"),
             ],
             CheckedAt = 1000,
+            Source = "https://gateway.example.test",
         };
         var (context, published) = Context(stored: stored);
 
@@ -84,7 +85,12 @@ public class RadiusRefreshTests
     {
         var handler = new StubConfigHandler("""{"baseUrl":"https://api.example.test","models":[]}""");
         var provider = CreateProvider(handler: handler);
-        var stored = new ModelsStoreEntry { Models = [Model("gw-a")], CheckedAt = 1000 };
+        var stored = new ModelsStoreEntry
+        {
+            Models = [Model("gw-a")],
+            CheckedAt = 1000,
+            Source = "https://gateway.example.test",
+        };
         var (context, published) = Context(stored: stored, accept: false);
 
         await provider.RefreshModels!(context);
@@ -93,10 +99,31 @@ public class RadiusRefreshTests
         Assert.Equal(0, handler.RequestCount); // 发布被取代后不再走网络（TS 同分支 return）。
     }
 
-    // ------------------------------------------------------------------ 分支 2：legacy 凭据缓存导入
+    // ------------------------------------------------------------------ 分支 2：来源不匹配 / 旧版 gatewayConfig 丢弃
 
     [Fact]
-    public async Task RefreshModels_LegacyOAuthCacheIsImportedAndPersisted()
+    public async Task RefreshModels_DiscardsStoredCatalogFromDifferentOrMissingGatewaySource()
+    {
+        var provider = CreateProvider();
+        var foreignStored = new ModelsStoreEntry
+        {
+            Models = [Model("from-other-gateway")],
+            CheckedAt = 1000,
+            Source = "https://other.example.test",
+        };
+        var (context, published) = Context(stored: foreignStored);
+
+        await provider.RefreshModels!(context);
+
+        var publication = Assert.Single(published);
+        Assert.Null(publication.Persist);
+        publication.Update!();
+        // 来源不匹配的缓存目录不得恢复到当前网关，避免把当前网关 token 发给另一网关的 baseUrl。
+        Assert.Empty(provider.GetModels());
+    }
+
+    [Fact]
+    public async Task RefreshModels_DiscardsLegacyGatewayConfigWithoutNetwork()
     {
         var provider = CreateProvider();
         var oauth = new Credential.OAuth("refresh", "access", long.MaxValue)
@@ -124,29 +151,26 @@ public class RadiusRefreshTests
         await provider.RefreshModels!(context);
 
         var publication = Assert.Single(published);
-        Assert.NotNull(publication.Persist);
-        var persist = publication.Persist!;
-        var entry = Assert.Single(persist.Models);
-        Assert.Equal("legacy-1", entry.Id);
-        Assert.Equal("pi-messages", entry.Api);
-        Assert.Equal("radius", entry.Provider);
-        Assert.NotNull(persist.CheckedAt);
-
+        Assert.Null(publication.Persist);
         publication.Update!();
-        Assert.Equal(["legacy-1"], provider.GetModels().Select(model => model.Id).ToList());
+        Assert.Empty(provider.GetModels());
     }
 
     [Fact]
-    public async Task RefreshModels_LegacyCacheEmptySkipsImportWithoutNetwork()
+    public async Task RefreshModels_RejectsOAuthCredentialFromDifferentGateway()
     {
-        var provider = CreateProvider();
-        var oauth = new Credential.OAuth("refresh", "access", long.MaxValue); // GatewayConfig 缺省 → 空目录。
-        var (context, published) = Context(credential: oauth);
+        var handler = new StubConfigHandler("""{"baseUrl":"https://api.example.test","models":[]}""");
+        var provider = CreateProvider(handler: handler);
+        var foreignOAuth = new Credential.OAuth("refresh", "access", long.MaxValue)
+        {
+            Gateway = "https://other.example.test",
+        };
+        var (context, _) = Context(credential: foreignOAuth, allowNetwork: true);
 
-        await provider.RefreshModels!(context);
-
-        Assert.Empty(published); // TS 的 `legacy.length > 0` 判定：空目录不发布。
-        Assert.Empty(provider.GetModels()); // 非默认网关基线为空，且无动态目录。
+        var error = await Assert.ThrowsAsync<Pi.Ai.Utils.ModelsError>(() => provider.RefreshModels!(context));
+        Assert.Equal(Pi.Ai.Utils.ModelsErrorCode.OAuth, error.Code);
+        Assert.Contains("Sign in to Radius again", error.InnerException?.Message ?? error.Message);
+        Assert.Equal(0, handler.RequestCount);
     }
 
     // ------------------------------------------------------------------ 分支 3：网络刷新无条件覆盖
@@ -156,8 +180,17 @@ public class RadiusRefreshTests
     {
         var handler = new StubConfigHandler("""{"baseUrl":"https://api.example.test","models":[]}""");
         var provider = CreateProvider(handler: handler);
-        var stored = new ModelsStoreEntry { Models = [Model("gw-a")], CheckedAt = 1000 };
-        var (context, published) = Context(stored: stored, allowNetwork: true);
+        var stored = new ModelsStoreEntry
+        {
+            Models = [Model("gw-a")],
+            CheckedAt = 1000,
+            Source = "https://gateway.example.test",
+        };
+        var oauth = new Credential.OAuth("refresh", "oauth-access", long.MaxValue)
+        {
+            Gateway = "https://gateway.example.test",
+        };
+        var (context, published) = Context(credential: oauth, stored: stored, allowNetwork: true);
 
         await provider.RefreshModels!(context);
 
@@ -165,6 +198,7 @@ public class RadiusRefreshTests
         Assert.NotNull(published[1].Persist);
         var persist = published[1].Persist!;
         Assert.Empty(persist.Models); // 组织停用全部模型时生效目录就是空——无条件覆盖。
+        Assert.Equal("https://gateway.example.test", persist.Source);
         Assert.NotNull(persist.CheckedAt);
 
         published[0].Update!();
@@ -175,52 +209,53 @@ public class RadiusRefreshTests
     }
 
     [Fact]
-    public async Task RefreshModels_NetworkRefreshPersistsFetchedCatalog()
+    public async Task RefreshModels_NetworkRefreshPersistsFetchedCatalogAndDefaultModel()
     {
         var body = """
-            {"baseUrl":"https://api.example.test","models":[
+            {"baseUrl":"https://api.example.test","defaultModel":"gw-x","models":[
               {"id":"gw-x","name":"GW X","reasoning":true,"input":["text"],
                "cost":{"input":3,"output":4},"contextWindow":200000,"maxTokens":8192}
             ]}
             """;
         var handler = new StubConfigHandler(body);
         var provider = CreateProvider(handler: handler);
-        var oauth = new Credential.OAuth("refresh", "oauth-access", long.MaxValue);
+        var oauth = new Credential.OAuth("refresh", "oauth-access", long.MaxValue)
+        {
+            Gateway = "https://gateway.example.test",
+        };
         var (context, published) = Context(credential: oauth, allowNetwork: true);
 
         await provider.RefreshModels!(context);
 
-        // OAuth 凭据无 GatewayConfig → legacy 分支不发布；网络发布是唯一一次。
-        var publication = Assert.Single(published);
-        Assert.NotNull(publication.Persist);
-        var persist = publication.Persist!;
+        Assert.Equal(2, published.Count);
+        var persist = published[1].Persist!;
         var entry = Assert.Single(persist.Models);
         Assert.Equal("gw-x", entry.Id);
         Assert.Equal("pi-messages", entry.Api);
         Assert.True(entry.Reasoning);
         Assert.Equal(200_000, entry.ContextWindow);
+        Assert.Equal("https://gateway.example.test", persist.Source);
 
-        publication.Update!();
+        published[0].Update!();
+        Assert.Null(provider.GetDefaultModelId());
+        published[1].Update!();
         Assert.Equal(["gw-x"], provider.GetModels().Select(model => model.Id).ToList());
+        Assert.Equal("gw-x", provider.GetDefaultModelId());
     }
 
     [Fact]
     public async Task RefreshModels_OfflineSkipsNetwork()
     {
-        var provider = CreateProvider();
-        var oauth = new Credential.OAuth("refresh", "access", long.MaxValue)
-        {
-            GatewayConfig = new RadiusGatewayConfig
-            {
-                BaseUrl = "https://api.example.test",
-                Models = [],
-            },
-        };
+        var handler = new StubConfigHandler("""{"baseUrl":"https://api.example.test","models":[]}""");
+        var provider = CreateProvider(handler: handler);
+        var oauth = new Credential.OAuth("refresh", "access", long.MaxValue);
         var (context, published) = Context(credential: oauth, allowNetwork: false);
 
         await provider.RefreshModels!(context);
 
-        Assert.Empty(published); // 空目录不导入；AllowNetwork=false 不再走网络。
+        Assert.Single(published);
+        Assert.Null(published[0].Persist);
+        Assert.Equal(0, handler.RequestCount);
     }
 
     [Fact]

@@ -60,12 +60,13 @@ public static class PowerShellTool
     /// </remarks>
     public static IBashToolOperations CreateLocalPowerShellOperations()
     {
-        var operations = BashTool.CreateLocalShellOperations("PowerShell", Shell.GetPowerShellConfig);
+        var resolveConfig = Shell.CacheShellConfig(Shell.GetPowerShellConfig);
+        var operations = BashTool.CreateLocalShellOperations("PowerShell", resolveConfig);
         return new Utf8PrefixedOperations(operations, () =>
         {
             try
             {
-                return Path.GetFileName(Shell.GetPowerShellConfig().Shell) ?? "";
+                return Path.GetFileName(resolveConfig().Shell) ?? "";
             }
             catch
             {

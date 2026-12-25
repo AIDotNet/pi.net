@@ -211,16 +211,57 @@ public static class GrepTool
                     throw new InvalidOperationException("ripgrep (rg) is not available and could not be downloaded");
                 }
 
-                var searchPath = ToolPathUtils.ResolveToCwd(searchDir ?? ".", ToolContexts.ResolveCwd(ctx, cwd));
                 var ops = customOps ?? new LocalGrepOperations();
-                bool isDirectory;
-                try
+                var lookup = await ToolPathUtils.FindExistingAsync<bool?>(
+                    ToolPathUtils.ReadCandidates(searchDir ?? ".", ToolContexts.ResolveCwd(ctx, cwd)),
+                    customOps is not null
+                        ? async candidatePath => (true, await customOps.IsDirectoryAsync(candidatePath).ConfigureAwait(false))
+                        : async candidatePath =>
+                        {
+                            var probe = await ToolPathUtils.LocalEntryProbeAsync(candidatePath).ConfigureAwait(false);
+                            return (probe.Found, (bool?)null);
+                        },
+                    signal).ConfigureAwait(false);
+                signal.ThrowIfCancellationRequested();
+
+                if (lookup is PathLookup<bool?>.Failed failed)
                 {
-                    isDirectory = await ops.IsDirectoryAsync(searchPath).ConfigureAwait(false);
+                    throw ToolPathUtils.LookupFailure(failed.Candidate, failed.Error);
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+
+                if (lookup is PathLookup<bool?>.Missing missing)
                 {
-                    throw new InvalidOperationException($"Path not found: {searchPath}");
+                    throw new InvalidOperationException($"Path not found: {missing.Candidate.AbsolutePath}");
+                }
+
+                var matchedCandidate = lookup switch
+                {
+                    PathLookup<bool?>.Found found => found.Candidate,
+                    PathLookup<bool?>.Unchecked uncheckedCandidate => uncheckedCandidate.Candidate,
+                    _ => throw new InvalidOperationException($"Path not found: {searchDir ?? "."}"),
+                };
+                var searchPath = matchedCandidate.AbsolutePath;
+
+                bool isDirectory;
+                if (lookup is PathLookup<bool?>.Found { Answer: { } probedIsDir })
+                {
+                    isDirectory = probedIsDir;
+                }
+                else
+                {
+                    try
+                    {
+                        isDirectory = await ops.IsDirectoryAsync(searchPath).ConfigureAwait(false);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        if (ToolPathUtils.IsAbsence(error, searchPath))
+                        {
+                            throw new InvalidOperationException($"Path not found: {searchPath}");
+                        }
+
+                        throw ToolPathUtils.LookupFailure(matchedCandidate, error);
+                    }
                 }
 
                 // 上游 #9276：钳制避免 String() 出现科学计数法（rg 会拒绝）；int 已天然有界。

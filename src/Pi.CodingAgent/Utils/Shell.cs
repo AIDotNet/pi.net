@@ -255,6 +255,38 @@ public static partial class Shell
     internal static string WindowsPowerShellInstallPath(string systemRoot)
         => NodePath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
+    /// <summary>
+    /// 在 Windows 上缓存解析出的 <see cref="ShellConfig"/>（避免每次 bash/powershell 调用都重复
+    /// 同步 <c>spawnSync("where", ...)</c> 查 PATH），只要缓存路径仍在盘上就直接复用，卸载或移动后
+    /// 自动重查。非 Windows 平台直接返回原解析函数。对应上游 1.11.0 <c>cacheShellConfig</c>。
+    /// </summary>
+    public static Func<ShellConfig> CacheShellConfig(Func<ShellConfig> resolve)
+    {
+        if (!NodePath.IsWindows) return resolve;
+        return CacheShellConfigCore(resolve);
+    }
+
+    /// <summary>跨平台可测核心实现（忽略平台分支）。</summary>
+    internal static Func<ShellConfig> CacheShellConfigCore(Func<ShellConfig> resolve, Func<string, bool>? exists = null)
+    {
+        var checkExists = exists ?? ShellPathExists;
+        var gate = new Lock();
+        ShellConfig? cached = null;
+        return () =>
+        {
+            lock (gate)
+            {
+                if (cached is not null && checkExists(cached.Shell))
+                {
+                    return cached;
+                }
+
+                cached = resolve();
+                return cached;
+            }
+        };
+    }
+
     private static bool ShellPathExists(string path)
     {
         try

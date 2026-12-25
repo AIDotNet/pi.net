@@ -224,7 +224,7 @@ public static class BashTool
     /// wrapping or rewriting commands.
     /// </summary>
     public static IBashToolOperations CreateLocalBashOperations(string? shellPath = null) =>
-        CreateLocalShellOperations("bash", () => Shell.GetShellConfig(shellPath));
+        CreateLocalShellOperations("bash", Shell.CacheShellConfig(() => Shell.GetShellConfig(shellPath)));
 
     private sealed class LocalShellOperations(string shellName, Func<ShellConfig> resolveShellConfig) : IBashToolOperations
     {

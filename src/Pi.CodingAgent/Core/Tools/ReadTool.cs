@@ -217,14 +217,28 @@ public static class ReadTool
                 var offset = ToolArgs.GetInt(args, "offset");
                 var limit = ToolArgs.GetInt(args, "limit");
 
-                var absolutePath = await ToolPathUtils
-                    .ResolveReadPathAsync(path, ToolContexts.ResolveCwd(ctx, cwd))
-                    .ConfigureAwait(false);
+                var lookup = await ToolPathUtils.FindFileAsync(
+                    ToolPathUtils.ReadCandidates(path, ToolContexts.ResolveCwd(ctx, cwd)),
+                    ops.AccessAsync,
+                    isLocal: options?.Operations is null,
+                    signal).ConfigureAwait(false);
                 signal.ThrowIfCancellationRequested();
 
-                // Check if file exists and is readable.
-                await ops.AccessAsync(absolutePath, signal).ConfigureAwait(false);
-                signal.ThrowIfCancellationRequested();
+                if (lookup is FileLookup.Failed failed)
+                {
+                    if (failed.Error is not null)
+                    {
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.Error).Throw();
+                    }
+
+                    throw new FileNotFoundException(
+                        $"ENOENT: no such file or directory, access '{failed.Candidate.AbsolutePath}'",
+                        failed.Candidate.AbsolutePath);
+                }
+
+                var candidate = ((FileLookup.Ok)lookup).Candidate;
+                var absolutePath = candidate.AbsolutePath;
+                path = candidate.Spelling;
 
                 var mimeType = ops.DetectImageMimeType is { } detect
                     ? await detect(absolutePath).ConfigureAwait(false)

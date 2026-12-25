@@ -189,6 +189,8 @@ public sealed record InitialModelOptions
 
     public bool IsContinuing { get; init; }
 
+    public (string Provider, string ModelId)? SessionModel { get; init; }
+
     public string? DefaultProvider { get; init; }
 
     public string? DefaultModelId { get; init; }
@@ -241,6 +243,16 @@ public interface IModelResolverRuntime
 
     /// <summary>Refreshes and returns the authenticated models (TS <c>getAvailable()</c>).</summary>
     Task<IReadOnlyList<ModelSpec>> GetAvailableAsync(string? providerId, CancellationToken signal = default);
+
+    /// <summary>One provider by id, or null (TS <c>getProvider()</c>).</summary>
+    IProvider? GetProvider(string providerId) => null;
+
+    /// <summary>All registered providers (TS <c>getProviders()</c>).</summary>
+    IReadOnlyList<IProvider> GetProviders() => [];
+
+    /// <summary>Refreshes catalogs for selected providers (TS <c>refresh()</c>).</summary>
+    Task<ModelsRefreshResult> RefreshAsync(ModelsRefreshOptions? options = null) =>
+        Task.FromResult(new ModelsRefreshResult(false, new Dictionary<string, Exception>(StringComparer.Ordinal)));
 }
 
 /// <summary>
@@ -966,23 +978,50 @@ public static class ModelResolver
     // ================================================================= initial model
 
     /// <summary>
+    /// 上游 1.11.0 <c>findProviderDefault</c>：优先采用 provider 动态推荐的默认模型 id（如 Radius
+    /// 网关下发的 <c>defaultModel</c>）；若该模型不被当前凭据允许或未提供，则回退到静态内建默认值。
+    /// </summary>
+    public static ModelSpec? FindProviderDefault(
+        IModelResolverRuntime runtime,
+        string provider,
+        IReadOnlyList<ModelSpec> models)
+    {
+        string? recommended = null;
+        try
+        {
+            recommended = runtime.GetProvider(provider)?.GetDefaultModelId();
+        }
+        catch
+        {
+            // 推荐回调异常时视同无推荐。
+        }
+
+        if (!string.IsNullOrEmpty(recommended))
+        {
+            var dynamicMatch = models.FirstOrDefault(model => model.Id == recommended);
+            if (dynamicMatch is not null) return dynamicMatch;
+        }
+
+        var staticDefault = GetDefaultModelId(provider);
+        return staticDefault is not null
+            ? models.FirstOrDefault(model => model.Id == staticDefault)
+            : null;
+    }
+
+    /// <summary>
     /// Find the initial model to use based on priority:
     /// <list type="number">
     /// <item>First model from scoped models (if not continuing/resuming)</item>
-    /// <item>Saved default from settings, if auth is configured</item>
-    /// <item>First available model with a valid API key, preferring <see cref="DefaultModelPerProvider"/></item>
+    /// <item>Resumed session, then saved default from settings (if auth is configured)</item>
+    /// <item>Provider recommendation or built-in default, then first available model</item>
     /// <item>Nothing available</item>
     /// </list>
     /// </summary>
-    /// <remarks>
-    /// <c>--provider</c> / <c>--model</c> are resolved by <see cref="ResolveCliModel"/> at the CLI boundary and
-    /// arrive as an explicit model; 1.4.0 removed the CLI branch this function used to carry, which is why a
-    /// failed <c>--model</c> is reported by the caller rather than here.
-    /// </remarks>
-    public static Task<InitialModelResult> FindInitialModelAsync(InitialModelOptions options)
+    public static async Task<InitialModelResult> FindInitialModelAsync(InitialModelOptions options)
     {
         var scopedModels = options.ScopedModels;
         var isContinuing = options.IsContinuing;
+        var sessionModel = options.SessionModel;
         var defaultProvider = options.DefaultProvider;
         var defaultModelId = options.DefaultModelId;
         var defaultThinkingLevel = options.DefaultThinkingLevel;
@@ -995,7 +1034,7 @@ public static class ModelResolver
             var scopedModel = scopedModels[0];
             var perModel = ReadThinkingLevel(
                 modelThinkingLevels, $"{scopedModel.Model.Provider}/{scopedModel.Model.Id}");
-            return Task.FromResult(new InitialModelResult
+            return new InitialModelResult
             {
                 Model = scopedModel.Model,
                 ThinkingLevel = scopedModel.ThinkingLevel
@@ -1003,64 +1042,135 @@ public static class ModelResolver
                     ?? defaultThinkingLevel
                     ?? Defaults.DefaultThinkingLevel,
                 FallbackMessage = null,
-            });
+            };
+        }
+
+        // 动态推荐（如 Radius）需要一次认证网络刷新才能知道账号的推荐模型与最新目录。
+        // 在会话恢复、已保存默认值和自动选型之间共享一次 5 秒超时与每个 provider 至多一次刷新。
+        var pending = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (Environment.GetEnvironmentVariable("PI_OFFLINE") is null)
+        {
+            foreach (var provider in runtime.GetProviders())
+            {
+                if (provider.HasDynamicDefaultModel
+                    && provider.RefreshModels is not null
+                    && runtime.HasConfiguredAuth(provider.Id))
+                {
+                    pending[provider.Id] = provider.Name;
+                }
+            }
+        }
+
+        var warnings = new List<string>();
+        using var discoveryTimeout = new CancellationTokenSource();
+        var discoveryStarted = false;
+
+        async Task DiscoverAsync(string id)
+        {
+            if (!pending.TryGetValue(id, out var name) || discoveryTimeout.IsCancellationRequested) return;
+            pending.Remove(id);
+            if (!discoveryStarted)
+            {
+                discoveryStarted = true;
+                discoveryTimeout.CancelAfter(5000);
+            }
+
+            var result = await runtime.RefreshAsync(new ModelsRefreshOptions
+            {
+                Providers = [id],
+                Signal = discoveryTimeout.Token,
+            }).ConfigureAwait(false);
+            if (result.Aborted)
+            {
+                warnings.Add($"The {name} model catalog refresh timed out.");
+            }
+            else if (result.Errors.ContainsKey(id))
+            {
+                warnings.Add($"Could not refresh the {name} model catalog.");
+            }
+        }
+
+        async Task<ModelSpec?> RestoreAsync(string provider, string id)
+        {
+            if (!runtime.HasConfiguredAuth(provider)) return null;
+            var cached = runtime.GetModel(provider, id);
+            if (cached is not null || !pending.ContainsKey(provider)) return cached;
+            await DiscoverAsync(provider).ConfigureAwait(false);
+            return runtime.GetAvailableSnapshot()
+                .FirstOrDefault(entry => entry.Provider == provider && entry.Id == id);
+        }
+
+        ModelSpec? model = null;
+
+        if (sessionModel is { } previous)
+        {
+            model = await RestoreAsync(previous.Provider, previous.ModelId).ConfigureAwait(false);
+            if (model is null)
+            {
+                warnings.Add($"Could not restore model {previous.Provider}/{previous.ModelId}.");
+            }
         }
 
         // 2. Try saved default from settings if auth is configured.
-        if (!string.IsNullOrEmpty(defaultProvider) && !string.IsNullOrEmpty(defaultModelId))
+        if (model is null && !string.IsNullOrEmpty(defaultProvider) && !string.IsNullOrEmpty(defaultModelId))
         {
-            var found = runtime.GetModel(defaultProvider, defaultModelId);
-            if (found is not null && runtime.HasConfiguredAuth(found.Provider))
-            {
-                var thinkingLevel = Defaults.DefaultThinkingLevel;
-                var perModel = ReadThinkingLevel(modelThinkingLevels, $"{defaultProvider}/{defaultModelId}");
-                if (perModel is { } perModelLevel) thinkingLevel = perModelLevel;
-                else if (defaultThinkingLevel is { } defaultLevel) thinkingLevel = defaultLevel;
-                return Task.FromResult(new InitialModelResult
-                {
-                    Model = found,
-                    ThinkingLevel = thinkingLevel,
-                    FallbackMessage = null,
-                });
-            }
+            model = await RestoreAsync(defaultProvider, defaultModelId).ConfigureAwait(false);
         }
 
-        // 3. Try first available model with valid API key
-        var availableModels = runtime.GetAvailableSnapshot();
-
-        if (availableModels.Count > 0)
+        // 3. Try provider recommendation / built-in default, then first available model.
+        if (model is null)
         {
-            // Try to find a default model from known providers
-            foreach (var (provider, defaultId) in DefaultModelPerProvider)
+            var snapshot = runtime.GetAvailableSnapshot();
+            var byProvider = snapshot
+                .GroupBy(entry => entry.Provider, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<ModelSpec>)group.ToList(), StringComparer.Ordinal);
+
+            var providerOrder = new List<string>();
+            var seenProviders = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (provider, _) in DefaultModelPerProvider)
             {
-                var match = availableModels.FirstOrDefault(m => m.Provider == provider && m.Id == defaultId);
-                if (match is not null)
+                if (seenProviders.Add(provider)) providerOrder.Add(provider);
+            }
+            foreach (var provider in byProvider.Keys)
+            {
+                if (seenProviders.Add(provider)) providerOrder.Add(provider);
+            }
+            foreach (var provider in pending.Keys)
+            {
+                if (seenProviders.Add(provider)) providerOrder.Add(provider);
+            }
+
+            foreach (var id in providerOrder)
+            {
+                byProvider.TryGetValue(id, out var providerModels);
+                if (pending.ContainsKey(id))
                 {
-                    return Task.FromResult(new InitialModelResult
-                    {
-                        Model = match,
-                        ThinkingLevel = Defaults.DefaultThinkingLevel,
-                        FallbackMessage = null,
-                    });
+                    await DiscoverAsync(id).ConfigureAwait(false);
+                    providerModels = runtime.GetAvailableSnapshot()
+                        .Where(entry => entry.Provider == id)
+                        .ToList();
                 }
+
+                if (providerModels is null or { Count: 0 }) continue;
+                model = FindProviderDefault(runtime, id, providerModels);
+                if (model is not null) break;
             }
 
-            // If no default found, use first available
-            return Task.FromResult(new InitialModelResult
-            {
-                Model = availableModels[0],
-                ThinkingLevel = Defaults.DefaultThinkingLevel,
-                FallbackMessage = null,
-            });
+            model ??= runtime.GetAvailableSnapshot().FirstOrDefault();
         }
 
-        // 4. No model found
-        return Task.FromResult(new InitialModelResult
+        // 上游 v1.11.0 findInitialModel：所有非 scoped 分支统一按 perModel -> defaultThinkingLevel -> 默认值 解析。
+        var perModelLevel = model is { } selectedModel
+            ? ReadThinkingLevel(modelThinkingLevels, $"{selectedModel.Provider}/{selectedModel.Id}")
+            : null;
+        var thinkingLevel = perModelLevel ?? defaultThinkingLevel ?? Defaults.DefaultThinkingLevel;
+
+        return new InitialModelResult
         {
-            Model = null,
-            ThinkingLevel = Defaults.DefaultThinkingLevel,
-            FallbackMessage = null,
-        });
+            Model = model,
+            ThinkingLevel = thinkingLevel,
+            FallbackMessage = warnings.Count > 0 ? string.Join(" ", warnings) : null,
+        };
     }
 
     // ================================================================= session restore
@@ -1120,15 +1230,35 @@ public static class ModelResolver
 
         if (availableModels.Count > 0)
         {
-            // Try to find a default model from known providers
+            // Try to find a default model from known providers (honoring dynamic recommendations)
             ModelSpec? fallbackModel = null;
-            foreach (var (provider, defaultId) in DefaultModelPerProvider)
+            var byProvider = availableModels
+                .GroupBy(entry => entry.Provider, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<ModelSpec>)group.ToList(), StringComparer.Ordinal);
+            var seenProviders = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (provider, _) in DefaultModelPerProvider)
             {
-                var match = availableModels.FirstOrDefault(m => m.Provider == provider && m.Id == defaultId);
+                seenProviders.Add(provider);
+                if (!byProvider.TryGetValue(provider, out var providerModels)) continue;
+                var match = FindProviderDefault(runtime, provider, providerModels);
                 if (match is not null)
                 {
                     fallbackModel = match;
                     break;
+                }
+            }
+
+            if (fallbackModel is null)
+            {
+                foreach (var (provider, providerModels) in byProvider)
+                {
+                    if (!seenProviders.Add(provider)) continue;
+                    var match = FindProviderDefault(runtime, provider, providerModels);
+                    if (match is not null)
+                    {
+                        fallbackModel = match;
+                        break;
+                    }
                 }
             }
 

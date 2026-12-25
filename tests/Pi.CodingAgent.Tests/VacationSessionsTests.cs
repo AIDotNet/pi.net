@@ -19,9 +19,10 @@ public sealed class VacationSessionsTests
 
             await using var session = await VacationSessions.SelectAsync(cwd, false, agentDirectory);
 
+            var canonicalCwd = Pi.CodingAgent.Utils.Paths.CanonicalizePath(cwd);
             var expectedHash = Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(cwd)))).ToLowerInvariant()[..24];
-            Assert.Equal(Path.GetFullPath(cwd), session.Cwd);
+                SHA256.HashData(Encoding.UTF8.GetBytes(canonicalCwd))).ToLowerInvariant()[..24];
+            Assert.Equal(canonicalCwd, session.Cwd);
             Assert.Equal(expectedHash, Path.GetFileName(Path.GetDirectoryName(session.Directory)));
             Assert.True(session.Created);
             Assert.Equal(Path.Combine(session.Directory, "session.sqlite"), session.Database);
@@ -44,8 +45,9 @@ public sealed class VacationSessionsTests
             var agentDirectory = Path.Combine(root, "agent");
             Directory.CreateDirectory(cwd);
 
+            var canonicalCwd = Pi.CodingAgent.Utils.Paths.CanonicalizePath(cwd);
             var hash = Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(cwd)))).ToLowerInvariant()[..24];
+                SHA256.HashData(Encoding.UTF8.GetBytes(canonicalCwd))).ToLowerInvariant()[..24];
             var sessionRoot = Path.Combine(agentDirectory, "experimental", "vacation-sessions", hash);
             var older = Path.Combine(sessionRoot, "0000000000001-00000000-0000-0000-0000-000000000001");
             var newer = Path.Combine(sessionRoot, "0000000000002-00000000-0000-0000-0000-000000000002");

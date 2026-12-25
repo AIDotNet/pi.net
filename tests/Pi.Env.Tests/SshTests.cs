@@ -277,13 +277,13 @@ public class SshTests
         var shortSha = sha[..32];
 
         Assert.Equal(
-            $"/Users/me/Library/Application Support/Pi/Tools/pi-env-{shortSha}",
+            $"/Users/me/Library/Application Support/Pi/tools/pi-env-{shortSha}",
             Ssh.DaemonPath(new RemotePlatform { Platform = "darwin", Arch = "arm64", Home = "/Users/me" }, sha));
         Assert.Equal(
             $"/home/me/.local/share/pi/tools/pi-env-{shortSha}",
             Ssh.DaemonPath(new RemotePlatform { Platform = "linux", Arch = "x64", Home = "/home/me" }, sha));
         Assert.Equal(
-            $@"D:\Data\Pi\Tools\pi-env-{shortSha}.exe",
+            $@"D:\Data\Pi\tools\pi-env-{shortSha}.exe",
             Ssh.DaemonPath(new RemotePlatform { Platform = "windows", Arch = "x64", Home = @"C:\Users\me", DataHome = @"D:\Data" }, sha));
     }
 }

@@ -414,6 +414,16 @@ public class Editor : IEditorComponent, IFocusable
 
     private int _scrollOffset;
 
+    /// <summary>
+    /// 共享折行布局缓存：在光标移动（<see cref="BuildVisualLineMap"/>）与渲染（<see cref="LayoutText"/>）之间
+    /// 按逻辑行复用折行结果，避免每次按键/每帧重复调用 <c>WordWrapLine</c>（#13054）。
+    /// </summary>
+    private sealed record CachedWrappedLine(string Source, List<TextChunk>? Chunks);
+
+    private int _wrappedLayoutWidth = -1;
+    private List<CachedWrappedLine> _wrappedLinesCache = [];
+    private List<VisualLine>? _visualLineMapCache;
+
     private IAutocompleteProvider? _autocompleteProvider;
     private readonly List<string> _autocompleteTriggerCharacters = [.. DefaultAutocompleteTriggerCharacters];
     private SelectList? _autocompleteList;
@@ -1347,6 +1357,60 @@ public class Editor : IEditorComponent, IFocusable
     // Layout
     // ---------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// 确保 <see cref="_wrappedLinesCache"/> 与当前逻辑行及 <paramref name="width"/> 同步；
+    /// 仅对内容变化的逻辑行重新折行，未改动行与光标移动直接命中缓存（#13054）。
+    /// </summary>
+    private List<CachedWrappedLine> EnsureWrappedLayout(int width)
+    {
+        var lines = _state.Lines;
+        var widthChanged = _wrappedLayoutWidth != width;
+        var cache = _wrappedLinesCache;
+        var anyChanged = widthChanged || cache.Count != lines.Count;
+
+        if (!anyChanged)
+        {
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (!string.Equals(cache[i].Source, lines[i], StringComparison.Ordinal))
+                {
+                    anyChanged = true;
+                    break;
+                }
+            }
+
+            if (!anyChanged)
+            {
+                return cache;
+            }
+        }
+
+        var next = new List<CachedWrappedLine>(lines.Count);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (!widthChanged && i < cache.Count && string.Equals(cache[i].Source, line, StringComparison.Ordinal))
+            {
+                next.Add(cache[i]);
+                continue;
+            }
+
+            if (line.Length == 0 || UnicodeWidth.VisibleWidth(line) <= width)
+            {
+                next.Add(new CachedWrappedLine(line, null));
+            }
+            else
+            {
+                next.Add(new CachedWrappedLine(line, WordWrapLine(line, width, Segment(line, SegmentMode.Grapheme))));
+            }
+        }
+
+        _wrappedLayoutWidth = width;
+        _wrappedLinesCache = next;
+        _visualLineMapCache = null;
+        return next;
+    }
+
     private List<LayoutLine> LayoutText(int contentWidth)
     {
         var layoutLines = new List<LayoutLine>();
@@ -1357,13 +1421,14 @@ public class Editor : IEditorComponent, IFocusable
             return layoutLines;
         }
 
-        for (var i = 0; i < _state.Lines.Count; i++)
+        var wrapped = EnsureWrappedLayout(contentWidth);
+        for (var i = 0; i < wrapped.Count; i++)
         {
-            var line = _state.Lines[i];
+            var entry = wrapped[i];
+            var line = entry.Source;
             var isCurrentLine = i == _state.CursorLine;
-            var lineVisibleWidth = UnicodeWidth.VisibleWidth(line);
 
-            if (lineVisibleWidth <= contentWidth)
+            if (entry.Chunks is null)
             {
                 layoutLines.Add(isCurrentLine
                     ? new LayoutLine { Text = line, HasCursor = true, CursorPos = _state.CursorCol }
@@ -1371,7 +1436,7 @@ public class Editor : IEditorComponent, IFocusable
                 continue;
             }
 
-            var chunks = WordWrapLine(line, contentWidth, Segment(line, SegmentMode.Grapheme));
+            var chunks = entry.Chunks;
 
             for (var chunkIndex = 0; chunkIndex < chunks.Count; chunkIndex++)
             {
@@ -1565,8 +1630,7 @@ public class Editor : IEditorComponent, IFocusable
             }
             else if (_autocompleteTriggerCharacters.Contains(character, StringComparer.Ordinal))
             {
-                var currentLine = LineAt(_state.Lines, _state.CursorLine);
-                var textBeforeCursor = JsString.Slice(currentLine, 0, _state.CursorCol);
+                var textBeforeCursor = CompletionTextBeforeCursor();
                 if (MatchesAutocompleteToken(textBeforeCursor, _autocompleteTriggerCharacters))
                 {
                     TryTriggerAutocomplete();
@@ -1574,8 +1638,7 @@ public class Editor : IEditorComponent, IFocusable
             }
             else if (IsWordLikeChar(character))
             {
-                var currentLine = LineAt(_state.Lines, _state.CursorLine);
-                var textBeforeCursor = JsString.Slice(currentLine, 0, _state.CursorCol);
+                var textBeforeCursor = CompletionTextBeforeCursor();
                 if (IsInSlashCommandContext(textBeforeCursor))
                 {
                     TryTriggerAutocomplete();
@@ -1835,8 +1898,7 @@ public class Editor : IEditorComponent, IFocusable
         }
         else
         {
-            var currentLine = LineAt(_state.Lines, _state.CursorLine);
-            var textBeforeCursor = JsString.Slice(currentLine, 0, _state.CursorCol);
+            var textBeforeCursor = CompletionTextBeforeCursor();
             if (IsInSlashCommandContext(textBeforeCursor))
             {
                 TryTriggerAutocomplete();
@@ -2211,8 +2273,7 @@ public class Editor : IEditorComponent, IFocusable
         }
         else
         {
-            var line = LineAt(_state.Lines, _state.CursorLine);
-            var textBeforeCursor = JsString.Slice(line, 0, _state.CursorCol);
+            var textBeforeCursor = CompletionTextBeforeCursor();
             if (IsInSlashCommandContext(textBeforeCursor))
             {
                 TryTriggerAutocomplete();
@@ -2224,32 +2285,33 @@ public class Editor : IEditorComponent, IFocusable
         }
     }
 
-    /// <summary>Map visual lines onto logical positions.</summary>
+    /// <summary>Map visual lines onto logical positions (shares wrapped layout cache with <see cref="LayoutText"/>).</summary>
     private List<VisualLine> BuildVisualLineMap(int width)
     {
-        var visualLines = new List<VisualLine>();
-
-        for (var i = 0; i < _state.Lines.Count; i++)
+        var wrapped = EnsureWrappedLayout(width);
+        if (_visualLineMapCache is { } cached)
         {
-            var line = _state.Lines[i];
-            var lineVisibleWidth = UnicodeWidth.VisibleWidth(line);
-            if (line.Length == 0)
+            return cached;
+        }
+
+        var visualLines = new List<VisualLine>(wrapped.Count);
+        for (var i = 0; i < wrapped.Count; i++)
+        {
+            var entry = wrapped[i];
+            if (entry.Chunks is null)
             {
-                visualLines.Add(new VisualLine(i, 0, 0));
-            }
-            else if (lineVisibleWidth <= width)
-            {
-                visualLines.Add(new VisualLine(i, 0, line.Length));
+                visualLines.Add(new VisualLine(i, 0, entry.Source.Length));
             }
             else
             {
-                foreach (var chunk in WordWrapLine(line, width, Segment(line, SegmentMode.Grapheme)))
+                foreach (var chunk in entry.Chunks)
                 {
                     visualLines.Add(new VisualLine(i, chunk.StartIndex, chunk.EndIndex - chunk.StartIndex));
                 }
             }
         }
 
+        _visualLineMapCache = visualLines;
         return visualLines;
     }
 
@@ -2618,6 +2680,7 @@ public class Editor : IEditorComponent, IFocusable
 
         if (_historyIndex == -1)
         {
+            _removedTrigger = null;
             var draft = _historyDraft;
             _historyDraft = null;
             if (draft is not null)
@@ -2775,8 +2838,7 @@ public class Editor : IEditorComponent, IFocusable
             return;
         }
 
-        var currentLine = LineAt(_state.Lines, _state.CursorLine);
-        var beforeCursor = JsString.Slice(currentLine, 0, _state.CursorCol);
+        var beforeCursor = CompletionTextBeforeCursor();
 
         if (IsInSlashCommandNameContext(beforeCursor))
         {
@@ -2801,10 +2863,13 @@ public class Editor : IEditorComponent, IFocusable
             return;
         }
 
-        if (options.Force &&
-            !_autocompleteProvider.ShouldTriggerFileCompletion(_state.Lines.ToArray(), _state.CursorLine, _state.CursorCol))
+        if (options.Force)
         {
-            return;
+            var view = CompletionView();
+            if (!_autocompleteProvider.ShouldTriggerFileCompletion(view.Lines, _state.CursorLine, view.CursorCol))
+            {
+                return;
+            }
         }
 
         CancelAutocompleteRequest();
@@ -2887,8 +2952,7 @@ public class Editor : IEditorComponent, IFocusable
             return 0;
         }
 
-        var currentLine = LineAt(_state.Lines, _state.CursorLine);
-        var textBeforeCursor = JsString.Slice(currentLine, 0, _state.CursorCol);
+        var textBeforeCursor = CompletionTextBeforeCursor();
         return MatchesAutocompleteToken(textBeforeCursor, _autocompleteTriggerCharacters)
             ? AttachmentAutocompleteDebounceMs
             : 0;
@@ -3078,6 +3142,13 @@ public class Editor : IEditorComponent, IFocusable
         if (submitsCommand) return true; // fall through to submit
         OnChange?.Invoke(GetText());
         return false;
+    }
+
+    private string CompletionTextBeforeCursor()
+    {
+        var view = CompletionView();
+        var line = LineAt(view.Lines, _state.CursorLine);
+        return JsString.Slice(line, 0, view.CursorCol);
     }
 
     /// <summary>

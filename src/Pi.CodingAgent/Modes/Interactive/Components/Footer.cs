@@ -92,6 +92,11 @@ internal interface IFooterSessionView
 
     bool IsUsingSubscription(string provider);
 
+    string? GetBillingLabel() => Model is { } model
+        && (model.Provider == "kimi-coding" || IsUsingSubscription(model.Provider))
+        ? "(sub)"
+        : null;
+
     ContextUsage? GetContextUsage();
 }
 
@@ -117,6 +122,8 @@ internal sealed class AgentSessionFooterView(AgentSession session) : IFooterSess
     public ScopedModel? RoutedModel => session.RoutedModel;
 
     public bool IsUsingSubscription(string provider) => session.ModelRuntime.IsUsingSubscription(provider);
+
+    public string? GetBillingLabel() => Billing.GetBillingLabel(session);
 
     public ContextUsage? GetContextUsage() => session.GetContextUsage();
 }
@@ -283,12 +290,11 @@ public sealed class FooterComponent : IComponent
             statsParts.Add($"CH{JsNumber.ToFixed(hitRate, 1)}%");
         }
 
-        // Kimi Coding is subscription-backed despite using API-key authentication.
-        var usingSubscription = stateModel is { } model &&
-            (model.Provider == "kimi-coding" || _session.IsUsingSubscription(model.Provider));
-        if (usageTotals.Cost != 0 || usingSubscription)
+        // 展示计费标签（Radius plan/payg、Kimi Coding 或订阅 OAuth）。
+        var billingLabel = _session.GetBillingLabel();
+        if (usageTotals.Cost != 0 || billingLabel is not null)
         {
-            statsParts.Add($"${JsNumber.ToFixed(usageTotals.Cost, 3)}{(usingSubscription ? " (sub)" : "")}");
+            statsParts.Add($"${JsNumber.ToFixed(usageTotals.Cost, 3)}{(billingLabel is not null ? $" {billingLabel}" : "")}");
         }
 
         // Colorize context percentage based on usage

@@ -2011,9 +2011,11 @@ public partial class InteractiveMode
     {
         var editorCommand = SettingsManager.GetExternalEditorCommand();
         var content = _editor.GetText();
-        _ui.Stop();
         try
         {
+            // The fullscreen transcript dump replaces the main screen saved when switching modes.
+            if (_ui.Mode == TuiMode.Fullscreen) _mainScreenRenderState = null;
+            ExternalEditor.StopForExternalEditor(_ui);
             var result = await ExternalEditor.EditInExternalEditorAsync(new ExternalEditorOptions
             {
                 Command = editorCommand,

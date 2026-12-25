@@ -118,6 +118,7 @@ internal static class EnvJson
     {
         if (json[key] is not JsonValue value) return null;
         if (value.TryGetValue<long>(out var integer)) return integer;
+        if (value.TryGetValue<int>(out var int32)) return int32;
         if (value.TryGetValue<double>(out var real)) return real;
         return null;
     }

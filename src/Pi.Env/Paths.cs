@@ -9,10 +9,10 @@ namespace Pi.Env;
 public sealed record PiFolders(string Config, string Data, string State, string Cache);
 
 /// <summary>
-/// <c>pi-env</c> 自身的数据、状态与 Tools 目录（按目标平台自己的写法拼接）。
-/// 对应 TS <c>packages/env/src/paths.ts</c> 的 <c>EnvPaths</c>。
+/// <c>pi-env</c> 自身的数据、状态、Tools 与 Uploads 目录（按目标平台自己的写法拼接）。
+/// 对应 TS v1.11.0 <c>packages/env/src/paths.ts</c> 的 <c>EnvPaths</c>。
 /// </summary>
-public sealed record EnvPaths(string Data, string State, string Tools);
+public sealed record EnvPaths(string Data, string State, string Tools, string Uploads = "");
 
 /// <summary>
 /// 跨平台路径规则（对齐上游 v1.10.0 <c>packages/env/src/paths.ts</c> 与 <c>docs/paths.md</c>）。
@@ -76,16 +76,15 @@ public static partial class PiEnvPaths
 
         if (platform is "win32" or "windows")
         {
-            var roaming = AbsoluteOr(true, GetEnv(env, "APPDATA"), JoinForPlatform(true, home, "AppData", "Roaming"));
             var local = JoinForPlatform(
                 true,
                 AbsoluteOr(true, GetEnv(env, "LOCALAPPDATA"), JoinForPlatform(true, home, "AppData", "Local")),
                 "Pi");
             return new PiFolders(
-                Config: JoinForPlatform(true, roaming, "Pi"),
+                Config: JoinForPlatform(true, home, ".config", "pi"),
                 Data: local,
-                State: JoinForPlatform(true, local, "Logs"),
-                Cache: JoinForPlatform(true, local, "Cache"));
+                State: JoinForPlatform(true, local, "logs"),
+                Cache: JoinForPlatform(true, local, "cache"));
         }
 
         string Base(string variable, string fallback)
@@ -99,23 +98,24 @@ public static partial class PiEnvPaths
     }
 
     /// <summary>
-    /// 某平台的 <c>pi-env</c> 目录。Linux 与 Android 忽略所有 <c>XDG_*</c> 变量，确保各 shell / ssh /
-    /// 服务管理器看到同一份安装与数据目录。对应 TS <c>envPathsOn(platform, env, home)</c>。
+    /// 某平台的 <c>pi-env</c> 目录（全平台小写 <c>env</c>/<c>tools</c>/<c>uploads</c>）。
+    /// Linux 与 Android 忽略所有 <c>XDG_*</c> 变量，确保各 shell / ssh / 服务管理器看到同一份安装与数据目录。
+    /// 对应 TS v1.11.0 <c>envPathsOn(platform, env, home)</c>。
     /// </summary>
     public static EnvPaths EnvPathsOn(string platform, IReadOnlyDictionary<string, string?> env, string home)
     {
         var isWindows = platform is "win32" or "windows";
         var effectiveEnv = isWindows ? env : new Dictionary<string, string?>(StringComparer.Ordinal);
         var folders = PiFoldersOn(platform, effectiveEnv, home);
-        var titled = platform == "darwin" || isWindows;
         return new EnvPaths(
-            Data: JoinForPlatform(isWindows, folders.Data, titled ? "Env" : "env"),
-            State: JoinForPlatform(isWindows, folders.State, titled ? "Env" : "env"),
-            Tools: JoinForPlatform(isWindows, folders.Data, titled ? "Tools" : "tools"));
+            Data: JoinForPlatform(isWindows, folders.Data, "env"),
+            State: JoinForPlatform(isWindows, folders.State, "env"),
+            Tools: JoinForPlatform(isWindows, folders.Data, "tools"),
+            Uploads: JoinForPlatform(isWindows, folders.Data, "uploads"));
     }
 
     /// <summary>
-    /// 远端系统上放置 <c>pi-env-&lt;hash&gt;</c> 的 Tools 目录。
+    /// 远端系统上放置 <c>pi-env-&lt;hash&gt;</c> 的 tools 目录。
     /// 对应 TS <c>remoteToolsDir(remote)</c>。
     /// </summary>
     public static string RemoteToolsDir(RemotePlatform remote)
@@ -125,5 +125,18 @@ public static partial class PiEnvPaths
             ? new Dictionary<string, string?>(StringComparer.Ordinal)
             : new Dictionary<string, string?>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = remote.DataHome };
         return EnvPathsOn(platform, env, remote.Home).Tools;
+    }
+
+    /// <summary>
+    /// 远端机器上的 uploads 目录（依据 <c>hello</c> 返回的 <see cref="RemoteInfo"/>）。
+    /// 对应 TS v1.11.0 <c>remoteUploadsDir(info)</c>。
+    /// </summary>
+    public static string RemoteUploadsDir(RemoteInfo info)
+    {
+        var platform = info.Os == "macos" ? "darwin" : info.Os == "windows" ? "win32" : "linux";
+        var env = info.DataHome is null
+            ? new Dictionary<string, string?>(StringComparer.Ordinal)
+            : new Dictionary<string, string?>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = info.DataHome };
+        return EnvPathsOn(platform, env, info.Home).Uploads;
     }
 }

@@ -26,7 +26,9 @@ public class SessionWorkerEntryE2ETests
     [Fact]
     public async Task Run_ServesTheSessionUntilShutdown()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"pi-worker-e2e-{Guid.NewGuid():N}");
+        // macOS Unix socket sun_path 上限 104 字节，/var/folders/.../T/ + 32 字符 GUID 会超限。
+        var tempBase = OperatingSystem.IsMacOS() ? "/tmp" : Path.GetTempPath();
+        var root = Path.Combine(tempBase, $"pi-we-{Guid.NewGuid().ToString("N")[..12]}");
         Directory.CreateDirectory(root);
         var cwd = Path.Combine(root, "cwd");
         Directory.CreateDirectory(cwd);
