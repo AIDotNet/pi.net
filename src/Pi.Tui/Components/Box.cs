@@ -11,7 +11,7 @@ namespace Pi.Tui.Components;
 /// </remarks>
 public class Box : IComponent
 {
-    private sealed record RenderCache(string[] ChildLines, int Width, string? BgSample, string[] Lines);
+    private sealed record RenderCache(string[] ChildLines, int Width, string[] Lines);
 
     public List<IComponent> Children { get; } = new();
 
@@ -21,6 +21,7 @@ public class Box : IComponent
     private int _paddingX;
     private readonly int _paddingY;
     private Func<string, string>? _bgFn;
+    private ChildLines? _childLines;
     private RenderCache? _cache;
 
     /// <summary>
@@ -101,7 +102,15 @@ public class Box : IComponent
         _mouseLayout = null;
     }
 
-    public void SetBgFn(Func<string, string>? bgFn) => _bgFn = bgFn;
+    /// <summary>
+    /// Set the background function and drop the render cache (#13061). Theme-driven closures that
+    /// change output without calling <see cref="SetBgFn"/> trigger <see cref="Invalidate"/>.
+    /// </summary>
+    public void SetBgFn(Func<string, string>? bgFn)
+    {
+        _bgFn = bgFn;
+        InvalidateCache();
+    }
 
     /// <summary>Set the left/right padding and drop the render cache. TS <c>setPaddingX</c>.</summary>
     public void SetPaddingX(int paddingX)
@@ -111,14 +120,6 @@ public class Box : IComponent
     }
 
     private void InvalidateCache() => _cache = null;
-
-    private static bool MatchCache(RenderCache cache, int width, string[] childLines, string? bgSample)
-    {
-        return cache.Width == width
-            && cache.BgSample == bgSample
-            && cache.ChildLines.Length == childLines.Length
-            && cache.ChildLines.SequenceEqual(childLines);
-    }
 
     /// <summary>
     /// Drops the render cache and invalidates children. Virtual so subclasses can rebuild their
@@ -202,18 +203,15 @@ public class Box : IComponent
         }
 
         var contentWidth = Math.Max(1, width - _paddingX * 2);
-        var leftPad = new string(' ', _paddingX);
 
-        var childLines = new List<string>();
-        var mouseChildren = new List<(IComponent Component, int Height)>();
-        foreach (var child in children)
+        // Keep child lines unpadded so unchanged children preserve array identity across frames (#13060 / #13061).
+        var rendered = ChildLines.Render(children, contentWidth, _childLines);
+        _childLines = rendered;
+
+        var mouseChildren = new List<(IComponent Component, int Height)>(children.Length);
+        for (var i = 0; i < children.Length; i++)
         {
-            var lines = child.Render(contentWidth);
-            mouseChildren.Add((child, lines.Length));
-            foreach (var line in lines)
-            {
-                childLines.Add(leftPad + line);
-            }
+            mouseChildren.Add((children[i], rendered.Entries[i].Height));
         }
 
         lock (_childrenGate)
@@ -224,36 +222,38 @@ public class Box : IComponent
             }
         }
 
-        if (childLines.Count == 0)
+        var childLines = rendered.JoinLines();
+        if (childLines.Length == 0)
         {
             return Array.Empty<string>();
         }
 
-        var bgSample = _bgFn?.Invoke("test");
-
         // Single read: a concurrent InvalidateCache() (mutation thread) can null the field between
-        // the match and the use (T35).
+        // the match and the use (T35). No per-frame bgFn("test") sampling (#13061): theme changes call Invalidate().
         var cache = _cache;
-        if (cache is not null && MatchCache(cache, width, childLines.ToArray(), bgSample))
+        if (cache is not null && ReferenceEquals(cache.ChildLines, childLines) && cache.Width == width)
         {
             return cache.Lines;
         }
 
-        var result = new List<string>();
+        var leftPad = _paddingX > 0 ? new string(' ', _paddingX) : "";
+        var result = new string[childLines.Length + _paddingY * 2];
+        var outIndex = 0;
         for (var i = 0; i < _paddingY; i++)
         {
-            result.Add(ApplyBg("", width));
+            result[outIndex++] = ApplyBg("", width);
         }
-        foreach (var line in childLines)
+        for (var i = 0; i < childLines.Length; i++)
         {
-            result.Add(ApplyBg(line, width));
+            var line = leftPad.Length > 0 ? leftPad + childLines[i] : childLines[i];
+            result[outIndex++] = ApplyBg(line, width);
         }
         for (var i = 0; i < _paddingY; i++)
         {
-            result.Add(ApplyBg("", width));
+            result[outIndex++] = ApplyBg("", width);
         }
 
-        var newCache = new RenderCache(childLines.ToArray(), width, bgSample, result.ToArray());
+        var newCache = new RenderCache(childLines, width, result);
         _cache = newCache;
         return newCache.Lines;
     }

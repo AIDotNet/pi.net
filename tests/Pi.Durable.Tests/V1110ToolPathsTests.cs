@@ -34,6 +34,17 @@ public class V1110ToolPathsTests
             var plain = Path.Combine(dir, "plain space.md");
             await File.WriteAllTextAsync(plain, "content2");
             Assert.Equal(plain, await ToolPaths.ResolveReadToolPathAsync(env, "plain\u3000space.md", Context.Background));
+
+            // macOS 截图文件名在 AM/PM 前是 U+202F（无多余 ASCII 空格）：回归测试拼写正则修复。
+            var screenshot = Path.Combine(dir, "Screenshot 10.30.00\u202FAM.png");
+            await File.WriteAllTextAsync(screenshot, "png");
+            Assert.Equal(screenshot,
+                await ToolPaths.ResolveReadToolPathAsync(env, "Screenshot 10.30.00 AM.png", Context.Background));
+
+            // file:// URL 变体回写：磁盘是 U+202F，传入带普通空格的 file:// URL 也能命中。
+            var fileUrlWithSpace = new Uri(Path.Combine(dir, "Screenshot 10.30.00 AM.png")).AbsoluteUri;
+            Assert.Equal(screenshot,
+                await ToolPaths.ResolveReadToolPathAsync(env, fileUrlWithSpace, Context.Background));
         }
         finally
         {

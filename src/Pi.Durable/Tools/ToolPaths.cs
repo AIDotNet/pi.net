@@ -41,7 +41,8 @@ public static partial class ToolPaths
     {
         var decomposed = path.Normalize(NormalizationForm.FormD);
         yield return path;
-        yield return Meridiem().Replace(path, $" {NarrowNoBreakSpace}$1.");
+        // 替换 `" AM."`/`" PM."` 为 `"\u202FAM."`/`"\u202FPM."`（不能在窄不换行空格前再多插一个 ASCII 空格）。
+        yield return Meridiem().Replace(path, $"{NarrowNoBreakSpace}$1.");
         yield return decomposed;
         yield return Apostrophe().Replace(path, "\u2019");
         yield return Apostrophe().Replace(decomposed, "\u2019");
@@ -59,18 +60,50 @@ public static partial class ToolPaths
     }
 
     /// <summary>
+    /// 若输入是 <c>file://</c> URL，则对其解码后的路径部分做拼写变体后再按段重编码（ERNDL-1783）。
+    /// </summary>
+    private static IEnumerable<string> Spellings(string path)
+    {
+        if (path.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(path, UriKind.Absolute, out var uri)
+            && uri.IsFile)
+        {
+            var local = uri.LocalPath;
+            yield return path;
+            foreach (var variant in Forms(local))
+            {
+                if (variant == local) continue;
+                yield return new Uri(variant).AbsoluteUri;
+            }
+
+            yield break;
+        }
+
+        var yielded = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var variant in Forms(path))
+        {
+            if (yielded.Add(variant)) yield return variant;
+        }
+    }
+
+    /// <summary>
     /// 读取路径的宽松解析：先查原样，再依次查 macOS 变体与普通空格版本，命中第一个存在的写法。
+    /// 仅对模型给出的拼写做变体，不污染工作目录本身；无备选拼写时直接返回原样（打开时报告精确错误）。
     /// 对应 TS <c>resolveReadToolPath</c>。
     /// </summary>
     public static async Task<string> ResolveReadToolPathAsync(IExecutionEnv env, string path, Context context)
     {
-        var resolved = await ResolveToolPathAsync(env, path, context).ConfigureAwait(false);
+        var candidates = Spellings(path).ToList();
+        var resolved = await ResolveToolPathAsync(env, candidates[0], context).ConfigureAwait(false);
+        if (candidates.Count <= 1) return resolved;
+
         var writtenExists = await env.ExistsAsync(resolved, context).ConfigureAwait(false);
         if (writtenExists.GetOrThrow()) return resolved;
+
         var seen = new HashSet<string>(StringComparer.Ordinal) { resolved };
-        foreach (var spelling in Forms(path))
+        for (var i = 1; i < candidates.Count; i++)
         {
-            var candidate = await ResolveToolPathAsync(env, spelling, context).ConfigureAwait(false);
+            var candidate = await ResolveToolPathAsync(env, candidates[i], context).ConfigureAwait(false);
             if (!seen.Add(candidate)) continue;
             var exists = await env.ExistsAsync(candidate, context).ConfigureAwait(false);
             if (exists.GetOrThrow()) return candidate;

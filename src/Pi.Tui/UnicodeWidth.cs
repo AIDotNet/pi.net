@@ -16,7 +16,8 @@ namespace Pi.Tui;
 /// </summary>
 public static class UnicodeWidth
 {
-    private const int WidthCacheSize = 512;
+    // Cache for non-ASCII strings (upstream #13078: 4096 prevents thrashing on long transcripts).
+    private const int WidthCacheSize = 4096;
     private static readonly Dictionary<string, int> WidthCache = new();
     private static readonly Queue<string> WidthCacheOrder = new();
 

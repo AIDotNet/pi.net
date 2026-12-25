@@ -4,6 +4,7 @@ namespace Pi.Tui.Components;
 public sealed class Spacer : IComponent
 {
     private int _lines;
+    private string[] _cached = Array.Empty<string>();
 
     public Spacer(int lines = 1) => _lines = lines;
 
@@ -14,11 +15,15 @@ public sealed class Spacer : IComponent
 
     public string[] Render(int width)
     {
-        var result = new string[Math.Max(0, _lines)];
-        for (var i = 0; i < result.Length; i++)
+        var count = Math.Max(0, _lines);
+        // Reuse the same array across frames so parent containers detect unchanged children by identity (#13060).
+        if (_cached.Length != count)
         {
-            result[i] = "";
+            var next = count == 0 ? Array.Empty<string>() : new string[count];
+            Array.Fill(next, "");
+            _cached = next;
         }
-        return result;
+
+        return _cached;
     }
 }

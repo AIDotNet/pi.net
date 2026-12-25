@@ -56,6 +56,7 @@ public static class ReadTool
         var decoder = Decoding.RangeDecoder();
         var text = new StringBuilder();
         var newlines = 0L;
+        var utf8Bytes = 0L;
         for (var position = skipBom && start == 0 ? 3L : start; position < end;)
         {
             var length = (int)Math.Min(ReadChunk, end - position);
@@ -64,8 +65,10 @@ public static class ReadTool
             position += bytes.Length;
             var decoded = DecodeStreaming(decoder, bytes);
             text.Append(decoded);
+            // 按块累加 UTF-8 字节数，避免每 64KB 重算整段 text.ToString() 导致 O(n^2) 退化（上游 df24abf2c）。
+            utf8Bytes += Truncate.Utf8ByteLength(decoded);
             for (var index = decoded.IndexOf('\n'); index != -1; index = decoded.IndexOf('\n', index + 1)) newlines++;
-            if (newlines >= Truncate.DefaultMaxLines || Truncate.Utf8ByteLength(text.ToString()) > Truncate.DefaultMaxBytes + 1)
+            if (newlines >= Truncate.DefaultMaxLines || utf8Bytes > Truncate.DefaultMaxBytes + 1)
                 return text.ToString();
         }
 
@@ -250,7 +253,7 @@ public static class ReadTool
                 {
                     Severity = "info",
                     Code = "image",
-                    Message = string.Join(" ", new[] { $"Read image file [{mime}]." }.Concat(notes)),
+                    Message = string.Join(" ", new[] { $"Read image file {path} [{mime}]." }.Concat(notes)),
                 },
             ],
         };

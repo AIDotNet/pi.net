@@ -250,23 +250,20 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
         var currentLine = LineAt(lines, cursorLine);
         var beforePrefix = JsString.Slice(currentLine, 0, cursorCol - prefix.Length);
         var afterCursor = JsString.Slice(currentLine, cursorCol);
-        // 上游 1.11.0：item.Trigger 是仅用于打开补全的前导字符（如 `@`），应用时从文本中移除，
-        // provider 侧仍能看到它以便继续在目录内补全。于是插入的是纯路径，不带 `@`。
-        var trigger = item.Trigger;
-        var insertValue = !string.IsNullOrEmpty(trigger) && prefix.StartsWith(trigger, StringComparison.Ordinal)
-            ? item.Value[trigger.Length..]
-            : item.Value;
+        // 上游 1.11.0（#13028）：provider 仍按 item.Value 原样插入（如 `@src/`、`@@types/`），
+        // 由 Editor.ApplyAutocompleteItem 统一剥离一次 item.Trigger 并记录 _removedTrigger，
+        // 这样既不会把 `@types/` 误剥两次成 `types/`，又能让目录内连续补全继续生效。
         var isQuotedPrefix = prefix.StartsWith('"') || prefix.StartsWith("@\"", StringComparison.Ordinal);
         var hasLeadingQuoteAfterCursor = afterCursor.StartsWith('"');
-        var hasTrailingQuoteInItem = insertValue.EndsWith('"');
+        var hasTrailingQuoteInItem = item.Value.EndsWith('"');
         var adjustedAfterCursor =
             isQuotedPrefix && hasTrailingQuoteInItem && hasLeadingQuoteAfterCursor
                 ? JsString.Slice(afterCursor, 1)
                 : afterCursor;
 
         var isDirectory = item.Label.EndsWith('/');
-        var hasTrailingQuote = insertValue.EndsWith('"');
-        var cursorOffset = isDirectory && hasTrailingQuote ? insertValue.Length - 1 : insertValue.Length;
+        var hasTrailingQuote = item.Value.EndsWith('"');
+        var cursorOffset = isDirectory && hasTrailingQuote ? item.Value.Length - 1 : item.Value.Length;
 
         // Slash commands sit at the start of the line and have no path separator after the first "/".
         var isSlashCommand = prefix.StartsWith('/')
@@ -274,18 +271,18 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
             && !JsString.Slice(prefix, 1).Contains('/');
         if (isSlashCommand)
         {
-            var newLine = $"{beforePrefix}/{insertValue} {adjustedAfterCursor}";
+            var newLine = $"{beforePrefix}/{item.Value} {adjustedAfterCursor}";
             return new CompletionApplication(
                 SetLine(lines, cursorLine, newLine),
                 cursorLine,
-                beforePrefix.Length + insertValue.Length + 2);
+                beforePrefix.Length + item.Value.Length + 2);
         }
 
         // File attachment: don't add a space after directories so the user can keep completing.
         if (prefix.StartsWith('@'))
         {
             var suffix = isDirectory ? "" : " ";
-            var newLine = $"{beforePrefix}{insertValue}{suffix}{adjustedAfterCursor}";
+            var newLine = $"{beforePrefix}{item.Value}{suffix}{adjustedAfterCursor}";
             return new CompletionApplication(
                 SetLine(lines, cursorLine, newLine),
                 cursorLine,
@@ -296,14 +293,14 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
         if (textBeforeCursor.Contains('/') && textBeforeCursor.Contains(' '))
         {
             // Likely a command argument completion.
-            var newLine = beforePrefix + insertValue + adjustedAfterCursor;
+            var newLine = beforePrefix + item.Value + adjustedAfterCursor;
             return new CompletionApplication(
                 SetLine(lines, cursorLine, newLine),
                 cursorLine,
                 beforePrefix.Length + cursorOffset);
         }
 
-        var completedLine = beforePrefix + insertValue + adjustedAfterCursor;
+        var completedLine = beforePrefix + item.Value + adjustedAfterCursor;
         return new CompletionApplication(
             SetLine(lines, cursorLine, completedLine),
             cursorLine,
@@ -599,13 +596,21 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
         return null;
     }
 
+    /// <summary>
+    /// <see cref="NodePath"/> 复刻了 Node 的 <c>path.win32</c> 规范化规则（输出 <c>\</c>），在 POSIX 平台直接交给
+    /// 文件系统 API 会因反斜杠而找不到目录；传给 <c>Directory</c>/<c>fd</c> 前按宿主分隔符还原。
+    /// </summary>
+    private static string ToOsPath(string path) => OperatingSystem.IsWindows() ? path : path.Replace('\\', '/');
+
+    private static string JoinFsPath(string left, string right) => ToOsPath(NodePath.Join(left, right));
+
     /// <summary>Expand a leading <c>~/</c> to the user's home directory.</summary>
     private static string ExpandHomePath(string path)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (path.StartsWith("~/", StringComparison.Ordinal))
         {
-            var expandedPath = NodePath.Join(home, JsString.Slice(path, 2));
+            var expandedPath = JoinFsPath(home, JsString.Slice(path, 2));
             return path.EndsWith('/') && !expandedPath.EndsWith('/') ? $"{expandedPath}/" : expandedPath;
         }
 
@@ -635,7 +640,7 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
         }
         else
         {
-            baseDir = NodePath.Join(_basePath, displayBase);
+            baseDir = JoinFsPath(_basePath, displayBase);
         }
 
         return Directory.Exists(baseDir) ? new ScopedQuery(baseDir, query, displayBase) : null;
@@ -670,15 +675,15 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
             if (isRootPrefix)
             {
                 searchDir = rawPrefix.StartsWith('~') || expandedPrefix.StartsWith('/')
-                    ? expandedPrefix
-                    : NodePath.Join(_basePath, expandedPrefix);
+                    ? ToOsPath(expandedPrefix)
+                    : JoinFsPath(_basePath, expandedPrefix);
                 searchPrefix = "";
             }
             else if (rawPrefix.EndsWith('/'))
             {
                 searchDir = rawPrefix.StartsWith('~') || expandedPrefix.StartsWith('/')
-                    ? expandedPrefix
-                    : NodePath.Join(_basePath, expandedPrefix);
+                    ? ToOsPath(expandedPrefix)
+                    : JoinFsPath(_basePath, expandedPrefix);
                 searchPrefix = "";
             }
             else
@@ -686,8 +691,8 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
                 var dir = NodePath.Dirname(expandedPrefix);
                 var file = NodePath.Basename(expandedPrefix);
                 searchDir = rawPrefix.StartsWith('~') || expandedPrefix.StartsWith('/')
-                    ? dir
-                    : NodePath.Join(_basePath, dir);
+                    ? ToOsPath(dir)
+                    : JoinFsPath(_basePath, dir);
                 searchPrefix = file;
             }
 
@@ -750,7 +755,7 @@ public sealed partial class CombinedAutocompleteProvider : IAutocompleteProvider
                 {
                     Value = value,
                     Label = name + (isDirectory ? "/" : ""),
-                    Trigger = "@",
+                    Trigger = isAtPrefix ? "@" : null,
                 });
             }
 

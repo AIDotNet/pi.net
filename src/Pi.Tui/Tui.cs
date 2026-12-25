@@ -246,6 +246,9 @@ public interface IViewportTui : ITui
 public abstract partial class TuiBase : Container, ITui
 {
     private const int MinRenderIntervalMs = 16;
+    // 内容变更帧按最近 5 帧中位渲染耗时的 2 倍动态拉长间隔，上限 100ms，避免长转录流式输出打满单核（#13053）。
+    private const int MaxRenderIntervalMs = 100;
+    private const int FrameCostSamples = 5;
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
 
     private readonly object _renderLock = new();
@@ -253,6 +256,11 @@ public abstract partial class TuiBase : Container, ITui
     // 上一帧的光标状态，两帧交错写出会重复/错位（上游单线程事件循环不存在这个问题）。
     private readonly object _renderExecutionLock = new();
     private bool _resetRenderStatePending;
+    private readonly long[] _frameCosts = new long[FrameCostSamples];
+    private int _frameCostCount;
+    private int _frameCostIndex;
+    private bool _contentChanged;
+    private bool _viewChangeRequested;
     private readonly HashSet<Func<string, TuiInputListenerResult?>> _inputListeners = new();
     private readonly List<OverlayStackEntry> _overlayStack = new();
 
@@ -937,6 +945,7 @@ public abstract partial class TuiBase : Container, ITui
             {
                 _resetRenderStatePending = true;
             }
+            _contentChanged = true;
             _renderRequested = false;
             CancelRenderTimerLocked();
             _lastRenderAt = NowMs();
@@ -948,6 +957,10 @@ public abstract partial class TuiBase : Container, ITui
     {
         // 内容（或尺寸/主题）变化的帧：先丢跨帧渲染缓存，再安排渲染。
         OnRenderInvalidated();
+        lock (_renderLock)
+        {
+            _contentChanged = true;
+        }
         RequestFrame(force);
     }
 
@@ -959,10 +972,28 @@ public abstract partial class TuiBase : Container, ITui
     }
 
     /// <summary>
-    /// 只改视口位置的帧（滚动）：复用上一帧的组件输出，不清缓存。对应上游 #11968 的
-    /// <c>requestViewRender()</c>。
+    /// 只改视口位置的帧（滚动）：复用上一帧的组件输出，不清缓存；并以最小间隔渲染，
+    /// 即使高成本内容帧正在拉长间隔（#13053）。对应上游 #11968 的 <c>requestViewRender()</c>。
     /// </summary>
-    protected void RequestViewRender() => RequestFrame(force: false);
+    protected void RequestViewRender()
+    {
+        var reschedule = false;
+        lock (_renderLock)
+        {
+            _viewChangeRequested = true;
+            if (_renderTimer is not null)
+            {
+                CancelRenderTimerLocked();
+                reschedule = true;
+            }
+        }
+        if (reschedule)
+        {
+            ScheduleRender();
+            return;
+        }
+        RequestFrame(force: false);
+    }
 
     private void RequestFrame(bool force)
     {
@@ -993,6 +1024,7 @@ public abstract partial class TuiBase : Container, ITui
         OnRenderInvalidated();
         lock (_renderLock)
         {
+            _contentChanged = true;
             CancelRenderTimerLocked();
             _renderRequested = true;
             if (_immediateRenderScheduled)
@@ -1020,7 +1052,7 @@ public abstract partial class TuiBase : Container, ITui
 
     /// <summary>
     /// 在 <see cref="Stop"/> 可观察的停止点内执行渲染：Stop 会等待已开始的渲染结束，
-    /// 从而保证返回后不再访问终端或主题。
+    /// 从而保证返回后不再访问终端或主题。内容变化帧顺带采样渲染耗时供自适应步调使用（#13053）。
     /// </summary>
     private void RenderGuarded()
     {
@@ -1028,14 +1060,19 @@ public abstract partial class TuiBase : Container, ITui
         lock (_renderExecutionLock)
         {
             bool resetState;
+            bool measured;
             lock (_renderLock)
             {
                 if (_stopped) return;
                 resetState = _resetRenderStatePending;
                 _resetRenderStatePending = false;
+                measured = _contentChanged;
+                _contentChanged = false;
+                _viewChangeRequested = false;
                 _rendersInProgress++;
                 _renderThreadsInProgress[threadId] = _renderThreadsInProgress.GetValueOrDefault(threadId) + 1;
             }
+            var startedAt = NowMs();
             try
             {
                 if (resetState)
@@ -1046,8 +1083,15 @@ public abstract partial class TuiBase : Container, ITui
             }
             finally
             {
+                var costMs = Math.Max(0, NowMs() - startedAt);
                 lock (_renderLock)
                 {
+                    if (measured)
+                    {
+                        _frameCosts[_frameCostIndex] = costMs;
+                        _frameCostIndex = (_frameCostIndex + 1) % FrameCostSamples;
+                        if (_frameCostCount < FrameCostSamples) _frameCostCount++;
+                    }
                     _rendersInProgress--;
                     var remaining = _renderThreadsInProgress.GetValueOrDefault(threadId) - 1;
                     if (remaining == 0) _renderThreadsInProgress.Remove(threadId);
@@ -1056,6 +1100,20 @@ public abstract partial class TuiBase : Container, ITui
                 }
             }
         }
+    }
+
+    private int GetRenderIntervalMsLocked()
+    {
+        if (_viewChangeRequested || _frameCostCount == 0)
+        {
+            return MinRenderIntervalMs;
+        }
+
+        Span<long> sorted = stackalloc long[_frameCostCount];
+        for (var i = 0; i < _frameCostCount; i++) sorted[i] = _frameCosts[i];
+        sorted.Sort();
+        var interval = 2 * sorted[_frameCostCount / 2];
+        return (int)Math.Clamp(interval, MinRenderIntervalMs, MaxRenderIntervalMs);
     }
 
     private void CancelRenderTimerLocked()
@@ -1073,7 +1131,7 @@ public abstract partial class TuiBase : Container, ITui
                 return;
             }
             var elapsed = NowMs() - _lastRenderAt;
-            var delay = Math.Max(0, MinRenderIntervalMs - (int)elapsed);
+            var delay = Math.Max(0, GetRenderIntervalMsLocked() - (int)elapsed);
             _renderTimer = new Timer(_ => OnRenderTimer(), null, delay, Timeout.Infinite);
         }
     }
@@ -1785,6 +1843,9 @@ public class Container : IComponent
     /// </summary>
     private (int Width, long Version, List<(IComponent Component, int Height)> Children)? _mouseLayout;
 
+    /// <summary>Cached child lines kept across frames (#13060 / #13064 / #13299).</summary>
+    private ChildLines? _childLines;
+
     public IReadOnlyList<IComponent> GetChildrenSnapshot() => TakeChildrenSnapshot().Children;
 
     private (IComponent[] Children, long Version) TakeChildrenSnapshot()
@@ -1958,17 +2019,23 @@ public class Container : IComponent
         return null;
     }
 
-    public virtual string[] Render(int width)
+    public virtual string[] Render(int width) => RenderChildLines(width).JoinLines();
+
+    /// <summary>
+    /// Render children without joining nested plain containers' lines (#13060 / #13064).
+    /// </summary>
+    internal ChildLines RenderChildLines(int width)
     {
         var (children, version) = TakeChildrenSnapshot();
-        var lines = new List<string>();
-        var mouseChildren = new List<(IComponent Component, int Height)>();
-        foreach (var child in children)
+        var rendered = ChildLines.Render(children, width, _childLines);
+        _childLines = rendered;
+
+        var mouseChildren = new List<(IComponent Component, int Height)>(children.Length);
+        for (var i = 0; i < children.Length; i++)
         {
-            var childLines = child.Render(width);
-            mouseChildren.Add((child, childLines.Length));
-            lines.AddRange(childLines);
+            mouseChildren.Add((children[i], rendered.Entries[i].Height));
         }
+
         lock (_childrenGate)
         {
             if (_childrenVersion == version)
@@ -1976,8 +2043,12 @@ public class Container : IComponent
                 _mouseLayout = (width, version, mouseChildren);
             }
         }
-        return lines.ToArray();
+
+        return rendered;
     }
+
+    /// <summary>The <see cref="ChildLines"/> kept from the last render, read by <see cref="Components.ScrollView"/>.</summary>
+    internal ChildLines? GetRenderedChildLines() => _childLines;
 }
 
 /// <summary>Static helpers from <c>tui.ts</c>.</summary>
