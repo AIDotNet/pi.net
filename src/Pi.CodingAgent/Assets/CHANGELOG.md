@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.11.1] - 2026-12-26
+
+Patch release of `pi.net` on the upstream `pi` v1.11.0 baseline (`968e93846`), incorporating PR #8 (remaining v1.11.0 parity,
+performance, UX and macOS fixes) plus pre-merge review fixes.
+
+- **Models and auth**: `ClassifierApiRegistry` with 5 built-in classifier APIs and proper non-chat API dispatch; scoped `ModelRuntime` refresh preserves `FilterModels` and drops removed models; Radius gateway credential/catalog isolation, recommended default model, `(sub)`/`(payg)` billing labels and port-fallback/manual-paste OAuth; OAuth pages adapt to light/dark system theme; `CheckAuthAsync` never refreshes expired OAuth; Clef 2 allows up to 32 images via `MaxPerRequest`; git package commands preserve a user-defined `GIT_SSH_COMMAND` while forcing non-interactive mode.
+- **Tools and paths**: ERNDL-1783 lazy spelling lookup across `read`/`edit`/`edit-diff`/`find`/`grep`/`ls` (never mutates `cwd`, supports `file://` URLs, holds mutation queue while probing); Durable `read` fixes U+202F AM/PM spacing, names files in image diagnostics and avoids quadratic UTF-8 size counting.
+- **TUI and UX**: `@` completion provider inserts `item.Value` with single `Trigger` removal in `Editor` (fixes double-stripping such as `@types/`, non-`@` triggers and broken in-directory continuation); POSIX completion path separators fixed; `ChildLines` reuse, adaptive 16–100 ms frame pacing, shared editor wrap cache, 1,000-step undo cap, `ScrollView` width-change anchor; fullscreen `Ctrl+G` renders full transcript to scrollback; compaction notice component; session-name and shell lookup caches; Mermaid fast path.
+- **Pi.Env and platform fixes**: `TerminalForeground` tagged union (via `ForegroundStateAsync`), `Uploads`/`RemoteUploadsDir`/`dataHome`, lowercase `env`/`tools` and `.config/pi` layout, no 30 s silence timeout before `hello`, graceful Windows daemon shutdown; macOS socket path, `/var` symlink and test compatibility fixes; `DOTNET_ROOT` forwarding for non-default dotnet installs; `FindInitialModel` applies `perModel`/`defaultThinkingLevel` on fallback branches.
+
 ## [1.11.0] - 2026-12-22
 
 Aligned with upstream `pi` v1.11.0 (`7682aa7ad`). Full migration and verification details are in

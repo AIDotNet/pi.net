@@ -3,6 +3,35 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [1.11.1] - 2026-12-26
+
+`pi.net` 补丁版本：上游基线仍为 `pi` v1.11.0（`968e93846`），包含 PR #8 的 v1.11.0 遗留缺口补齐与合并前审查修正，
+包版本由 `1.11.0` 升至 `1.11.1`。
+
+- 对照上游 `v1.11.0`（`968e93846`）复查 `docs/v1.11.0-disposition.md`：原 `➖ 不适用` 中 **39** 条为误判，
+  现已补齐并改记 `已移植`（另为原已标移植的 #103 补全 ERNDL-1783 证据），累计 **100 已移植 / 80 ➖ 不适用**
+  （下方 `[1.11.0]` 小节保留 2026-12-22 原始发布记录）。
+- **模型与认证**：`ClassifierApiRegistry` 与 5 个内置分类器注册；`ProviderComposer` 按 `BaseImplements`/`ChatApis`/`ClassifierApis`/`ImageApis`
+  分发非 chat 模型；`ModelRuntime` 定向刷新不再绕过 `FilterModels` 或残留已删除模型并接入生命周期取消令牌；
+  Radius 凭据/缓存目录按网关 origin 隔离、`defaultModel` 推荐选型与 `(sub)`/`(payg)` 计费标签及 `plan→payg` 一次性提醒；
+  Radius 登录 1456 端口回退与手动粘贴回调地址；OAuth 落地页明暗主题；`CheckProviderAuthAsync` 不触发过期 OAuth 刷新；
+  Clef 2 按 `MaxPerRequest` 支持 32 图；`PackageManager` git 非交互环境保留用户已有 `GIT_SSH_COMMAND`（审查修正无条件覆盖问题）。
+- **工具与路径**：ERNDL-1783 拼写变体惰性探测（只变用户输入不动 `cwd`，支持 `file://`，`read`/`edit`/`edit-diff`/`find`/`grep`/`ls`），
+  `edit` 在文件变更队列内完成查找；修复 `Pi.Durable` AM/PM 变体多空格与图片诊断缺文件名问题；`ReadTool` 分块累计 UTF-8 长度消除 O(n²)。
+- **TUI 与交互**：`@` 补全改回 provider 插入带 `@` 的 `item.Value`、由 `Editor` 单次剥离并维护 `_removedTrigger`（修复 `@types/` 双重剥离、
+  非 `@` 误设 `Trigger` 与连续目录补全失效，还原 `autocomplete-corpus.json`）；补齐 POSIX 补全磁盘路径分隔符；`ChildLines` 嵌套容器复用、
+  自适应帧间隔（16–100ms）、`Editor` 共享折行缓存、`UndoStack` 1000 步上限；`ScrollView` 宽度变化锚点保持；全屏 `Ctrl+G` 导出完整转录到回滚区；
+  实时压缩顶部 `CompactedHistoryNoticeComponent`；会话名缓存与 Mermaid/Windows shell 查找快路径。
+- **Pi.Env 与跨平台**：`TerminalForeground` tagged union（`ForegroundStateAsync` 解析新协议，`ForegroundAsync` 保留兼容签名）、
+  `EnvPaths.Uploads`/`RemoteUploadsDir`/`DataHome`、小写 `env`/`tools` 与 Windows 配置目录 `.config/pi` 约定、`hello` 前不启用 30s 静默超时、
+  Windows 关闭 stdin 后 2s 宽限再强杀；macOS socket 路径长度、`/var` 符号链接规范比较与测试环境适配；非默认 dotnet 安装路径子进程透传 `DOTNET_ROOT`。
+- **审查对齐修正**：`FindInitialModelAsync` 所有非 scoped 分支统一 `perModel ?? defaultThinkingLevel ?? 默认档位`；
+  `Sdk` 合并 pre-pass 恢复警告与目录刷新警告时不再丢失刷新超时提示或重复恢复警告。
+- **明确保留的已知差异**：OAuth 落地页 ChatGPT「Signed in to ChatGPT」文案（#18 仅移植明暗主题）、`Pi.Durable` `edit` 拼写变体查找（#143 仅 `read` 接入）等，详见 disposition 表对应行证据列。
+- **verified**：`dotnet build Pi.slnx -c Release`（net8/9/10/11 全 TFM）0 警告 0 错误；
+  `scripts/gate-tests.sh Release` 在 net10.0 与 net8.0 上 11 个门禁工程全绿；`dotnet pack` 产出 13 个 1.11.1 包；
+  Native AOT（net10.0 win-x64）publish + `verify-aot.sh` 52/52 JIT/AOT 对拍通过；版本三处为 `1.11.1`（CLI `--version` 实测一致）。
+
 ## [1.11.0] - 2026-12-22
 
 跟随上游 `pi` v1.11.0（`7682aa7ad`，2026-12-21）的 published 变更逐条迁移，
@@ -33,33 +62,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions track t
   `ModelCatalogTests.cs`（1747+3 / 1614+2）解决。
 
 ## [Unreleased]
-
-### v1.11.0 遗留缺口复核补齐（PR #8 + 合并前审查）
-
-- 对照上游 `v1.11.0`（`968e93846`）复查 `docs/v1.11.0-disposition.md`：原 `➖ 不适用` 中 **39** 条为误判，
-  现已补齐并改记 `已移植`（另为原已标移植的 #103 补全 ERNDL-1783 证据），累计 **100 已移植 / 80 ➖ 不适用**
-  （下方 `[1.11.0]` 小节保留 2026-12-22 原始发布记录）。
-- **模型与认证**：`ClassifierApiRegistry` 与 5 个内置分类器注册；`ProviderComposer` 按 `BaseImplements`/`ChatApis`/`ClassifierApis`/`ImageApis`
-  分发非 chat 模型；`ModelRuntime` 定向刷新不再绕过 `FilterModels` 或残留已删除模型并接入生命周期取消令牌；
-  Radius 凭据/缓存目录按网关 origin 隔离、`defaultModel` 推荐选型与 `(sub)`/`(payg)` 计费标签及 `plan→payg` 一次性提醒；
-  Radius 登录 1456 端口回退与手动粘贴回调地址；OAuth 落地页明暗主题；`CheckProviderAuthAsync` 不触发过期 OAuth 刷新；
-  Clef 2 按 `MaxPerRequest` 支持 32 图；`PackageManager` git 非交互环境保留用户已有 `GIT_SSH_COMMAND`（审查修正无条件覆盖问题）。
-- **工具与路径**：ERNDL-1783 拼写变体惰性探测（只变用户输入不动 `cwd`，支持 `file://`，`read`/`edit`/`edit-diff`/`find`/`grep`/`ls`），
-  `edit` 在文件变更队列内完成查找；修复 `Pi.Durable` AM/PM 变体多空格与图片诊断缺文件名问题；`ReadTool` 分块累计 UTF-8 长度消除 O(n²)。
-- **TUI 与交互**：`@` 补全改回 provider 插入带 `@` 的 `item.Value`、由 `Editor` 单次剥离并维护 `_removedTrigger`（修复 `@types/` 双重剥离、
-  非 `@` 误设 `Trigger` 与连续目录补全失效，还原 `autocomplete-corpus.json`）；补齐 POSIX 补全磁盘路径分隔符；`ChildLines` 嵌套容器复用、
-  自适应帧间隔（16–100ms）、`Editor` 共享折行缓存、`UndoStack` 1000 步上限；`ScrollView` 宽度变化锚点保持；全屏 `Ctrl+G` 导出完整转录到回滚区；
-  实时压缩顶部 `CompactedHistoryNoticeComponent`；会话名缓存与 Mermaid/Windows shell 查找快路径。
-- **Pi.Env 与跨平台**：`TerminalForeground` tagged union（`ForegroundStateAsync` 解析新协议，`ForegroundAsync` 保留兼容签名）、
-  `EnvPaths.Uploads`/`RemoteUploadsDir`/`DataHome`、小写 `env`/`tools` 与 Windows 配置目录 `.config/pi` 约定、`hello` 前不启用 30s 静默超时、
-  Windows 关闭 stdin 后 2s 宽限再强杀；macOS socket 路径长度、`/var` 符号链接规范比较与测试环境适配；非默认 dotnet 安装路径子进程透传 `DOTNET_ROOT`。
-- **审查对齐修正**：`FindInitialModelAsync` 所有非 scoped 分支统一 `perModel ?? defaultThinkingLevel ?? 默认档位`；
-  `Sdk` 合并 pre-pass 恢复警告与目录刷新警告时不再丢失刷新超时提示或重复恢复警告。
-- **明确保留的已知差异**：OAuth 落地页 ChatGPT「Signed in to ChatGPT」文案（#18 仅移植明暗主题）、`Pi.Durable` `edit` 拼写变体查找（#143 仅 `read` 接入）等，详见 disposition 表对应行证据列。
-- **verified（Windows x64，合并前复核）**：`dotnet build Pi.slnx -c Release`（net8/9/10/11 全 TFM）0 警告 0 错误；
-  `scripts/gate-tests.sh Release`（net10.0）11 个门禁工程全绿（7,788 通过 / 0 失败 / 10 跳过，其中 `Pi.CodingAgent.Tests` 5,480 通过 / 0 失败 / 7 跳过）；
-  Native AOT（net10.0 win-x64）publish + `verify-aot.sh` 52/52 JIT/AOT 对拍通过；无头 `Pi.Tui.Tests` 抽样 21,935 项（autocomplete/组件布局/AltScreen/并发渲染/Markdown/滚动选择）
-  与 `Pi.Tui.Tests` V1110Tests、`Pi.Env.Tests` V1110ProtocolTests+PathsTests 0 失败；版本三处保持 `1.11.0`（CLI `--version` 实测一致）。
 
 性能与工程规范优化（语义不变，对照上游 `pi` v1.10.0）：
 
