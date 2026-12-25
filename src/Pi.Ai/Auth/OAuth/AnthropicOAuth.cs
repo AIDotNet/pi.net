@@ -46,7 +46,7 @@ public sealed class AnthropicOAuth(HttpClient? httpClient = null) : IOAuthAuth
             [
                 new AuthSelectOption(BrowserLoginMethod, "Browser login (default)"),
                 new AuthSelectOption(CopyCodeLoginMethod, "Copy code login (headless)"),
-            ]), cancellationToken).ConfigureAwait(false);
+            ], Default: BrowserLoginMethod), cancellationToken).ConfigureAwait(false);
 
         return method switch
         {

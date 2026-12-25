@@ -13,7 +13,6 @@ public sealed class RadiusOAuth : IOAuthAuth
     private const string CallbackHost = "127.0.0.1";
     private const int CallbackPort = 1456;
     private const string CallbackPath = "/oauth/callback";
-    private const string RedirectUri = "http://127.0.0.1:1456/oauth/callback";
     private const long TokenExpirySkewMs = 60_000;
     private const string LoginMethodBrowser = "browser";
     private const string LoginMethodDeviceCode = "device-code";
@@ -53,7 +52,7 @@ public sealed class RadiusOAuth : IOAuthAuth
                 new AuthSelectOption(LoginMethodBrowser, "Sign in with browser (recommended)"),
                 new AuthSelectOption(LoginMethodDeviceCode,
                     "Sign in with device code (when signing in from another device)"),
-            ]), cancellationToken).ConfigureAwait(false);
+            ], Default: LoginMethodBrowser), cancellationToken).ConfigureAwait(false);
 
         if (loginMethod == LoginMethodDeviceCode)
         {
@@ -70,15 +69,21 @@ public sealed class RadiusOAuth : IOAuthAuth
 
     public async Task<Credential.OAuth> RefreshAsync(Credential.OAuth credential,
         CancellationToken cancellationToken = default)
-        => await RequestTokenAsync(new Dictionary<string, string>
+    {
+        RadiusConfig.AssertCredentialGateway(credential, _gateway);
+        return await RequestTokenAsync(new Dictionary<string, string>
         {
             ["grant_type"] = "refresh_token",
             ["client_id"] = OAuthClientId,
             ["refresh_token"] = credential.Refresh,
         }, cancellationToken).ConfigureAwait(false);
+    }
 
     public Task<ModelAuth> ToAuthAsync(Credential.OAuth credential, CancellationToken cancellationToken = default)
-        => Task.FromResult(new ModelAuth { ApiKey = credential.Access });
+    {
+        RadiusConfig.AssertCredentialGateway(credential, _gateway);
+        return Task.FromResult(new ModelAuth { ApiKey = credential.Access });
+    }
 
     private sealed record RadiusDiscovery(string AuthorizationEndpoint);
 
@@ -178,6 +183,8 @@ public sealed class RadiusOAuth : IOAuthAuth
             Now() + (long)((data.Num("expires_in") ?? 0) * 1000) - TokenExpirySkewMs)
         {
             Scope = data.Str("scope"),
+            // 记录签发网关的 origin，防止后续切换网关时把此凭据发往另一个网关。
+            Gateway = RadiusConfig.GatewayOrigin(_gateway),
         };
     }
 
@@ -186,43 +193,74 @@ public sealed class RadiusOAuth : IOAuthAuth
     {
         var pkce = Pkce.Generate();
         var state = Guid.NewGuid().ToString();
-        var query = new Dictionary<string, string>
-        {
-            ["response_type"] = "code",
-            ["client_id"] = OAuthClientId,
-            ["redirect_uri"] = RedirectUri,
-            ["scope"] = OAuthScope,
-            ["code_challenge"] = pkce.Challenge,
-            ["code_challenge_method"] = "S256",
-            ["handoff"] = "url",
-            ["state"] = state,
-        };
-        var authorizeUrl = $"{authorizationEndpoint}?{await new FormUrlEncodedContent(query).ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}";
 
-        var callback = OAuthCallbackServer<Credential.OAuth>.Start(new OAuthCallbackServerOptions<Credential.OAuth>
-        {
-            ProviderName = "Radius",
-            Host = CallbackHost,
-            Port = CallbackPort,
-            Path = CallbackPath,
-            State = state,
-            Complete = code => RequestTokenAsync(new Dictionary<string, string>
+        Task<Credential.OAuth> ExchangeAsync(string code, string redirectUri)
+            => RequestTokenAsync(new Dictionary<string, string>
             {
                 ["grant_type"] = "authorization_code",
                 ["client_id"] = OAuthClientId,
-                ["redirect_uri"] = RedirectUri,
+                ["redirect_uri"] = redirectUri,
                 ["code"] = code,
                 ["code_verifier"] = pkce.Verifier,
-            }, interaction.Signal),
-            Signal = interaction.Signal,
-        });
-        interaction.Notify(new AuthEvent.Progress($"Listening for OAuth callback on {RedirectUri}"));
-        interaction.Notify(new AuthEvent.AuthUrl(authorizeUrl, "Continue in your browser."));
+            }, interaction.Signal);
 
+        OAuthCallbackServer<Credential.OAuth> Listen(int port)
+            => OAuthCallbackServer<Credential.OAuth>.Start(new OAuthCallbackServerOptions<Credential.OAuth>
+            {
+                ProviderName = "Radius",
+                Host = CallbackHost,
+                Port = port,
+                Path = CallbackPath,
+                State = state,
+                CompleteWithRedirectUri = ExchangeAsync,
+                Signal = interaction.Signal,
+            });
+
+        // Radius 接受任意显式端口的 loopback 回调：优先尝试默认端口 1456，被占用时自动退到空闲端口。
+        OAuthCallbackServer<Credential.OAuth> callback;
         try
         {
-            var credential = await callback.WaitAsync().ConfigureAwait(false);
-            return credential ?? throw new InvalidOperationException("OAuth callback did not complete.");
+            callback = Listen(CallbackPort);
+        }
+        catch (Exception) when (!interaction.Signal.IsCancellationRequested)
+        {
+            callback = Listen(0);
+        }
+
+        var redirectUri = callback.RedirectUri;
+        try
+        {
+            var query = new Dictionary<string, string>
+            {
+                ["response_type"] = "code",
+                ["client_id"] = OAuthClientId,
+                ["redirect_uri"] = redirectUri,
+                ["scope"] = OAuthScope,
+                ["code_challenge"] = pkce.Challenge,
+                ["code_challenge_method"] = "S256",
+                ["handoff"] = "url",
+                ["state"] = state,
+            };
+            var authorizeUrl = $"{authorizationEndpoint}?{await new FormUrlEncodedContent(query).ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}";
+
+            interaction.Notify(new AuthEvent.Progress($"Listening for OAuth callback on {redirectUri}"));
+            interaction.Notify(new AuthEvent.AuthUrl(authorizeUrl, "Continue in your browser."));
+
+            var result = await OAuthCallbackFlow.WaitForCallbackOrManualInput(
+                interaction,
+                callback,
+                new ManualPrompt(
+                    "Continue in your browser. If the browser is on another machine, paste the final address from its address bar here:",
+                    redirectUri)).ConfigureAwait(false);
+            if (result is CallbackOrManualInput<Credential.OAuth>.Callback completed)
+            {
+                return completed.Value;
+            }
+
+            var manualInput = ((CallbackOrManualInput<Credential.OAuth>.Manual)result).Input;
+            var code = OAuthCallbackFlow.AuthorizationCodeFromRedirect(manualInput, "Radius", state);
+            interaction.Notify(new AuthEvent.Progress("Exchanging authorization code for tokens..."));
+            return await ExchangeAsync(code, redirectUri).ConfigureAwait(false);
         }
         finally
         {

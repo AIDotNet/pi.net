@@ -163,7 +163,15 @@ public class RadiusOAuthTests
             {
                 Now = () => 1_000_000,
             };
-            var interaction = new FakeInteraction { PromptHandler = async (_, _) => "browser" };
+            var interaction = new FakeInteraction
+            {
+                PromptHandler = async (prompt, ct) =>
+                {
+                    if (prompt is AuthPrompt.Select) return "browser";
+                    await Task.Delay(Timeout.Infinite, ct);
+                    return "";
+                },
+            };
             string? authUrl = null;
             var captured = new CapturingInteraction(interaction, e =>
             {

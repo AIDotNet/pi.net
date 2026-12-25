@@ -30,7 +30,10 @@ public sealed record OAuthCallbackServerOptions<T>
     /// 在浏览器页发出之前用收到的 code 完成登录，页面因此能显示交换失败。
     /// 传 <c>async code =&gt; code</c> 表示稍后再交换。
     /// </summary>
-    public required Func<string, Task<T>> Complete { get; init; }
+    public Func<string, Task<T>>? Complete { get; init; }
+
+    /// <summary>与 <see cref="Complete"/> 相同，但同时接收实际绑定的 <c>redirectUri</c>（端口为 0 时尤为有用）。</summary>
+    public Func<string, string, Task<T>>? CompleteWithRedirectUri { get; init; }
 
     public CancellationToken Signal { get; init; }
 
@@ -201,7 +204,11 @@ public sealed class OAuthCallbackServer<T> : IDisposable
             lock (_gate) _claimed = true;
             try
             {
-                var value = await _options.Complete(code).ConfigureAwait(false);
+                var value = _options.CompleteWithRedirectUri is { } completeWithUri
+                    ? await completeWithUri(code, RedirectUri).ConfigureAwait(false)
+                    : _options.Complete is { } complete
+                        ? await complete(code).ConfigureAwait(false)
+                        : throw new InvalidOperationException("OAuth callback server requires Complete handler.");
                 SendPage(response, 200, OAuthPage.SuccessHtml(
                     $"Signed in to {_options.ProviderName}. You may now close this page."));
                 FinishValue(value);
@@ -275,6 +282,38 @@ public sealed record ManualPrompt(string Message, string? Placeholder = null);
 
 public static class OAuthCallbackFlow
 {
+    /// <summary>
+    /// 从浏览器回跳地址（或用户粘贴的完整地址）提取授权码，校验 state 与 error。
+    /// 对应 TS <c>authorizationCodeFromRedirect</c>。
+    /// </summary>
+    public static string AuthorizationCodeFromRedirect(string address, string providerName, string? state)
+    {
+        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri))
+        {
+            throw new InvalidOperationException("Expected the full address from the browser's address bar");
+        }
+
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        if (state is not null && query["state"] != state)
+        {
+            throw new InvalidOperationException("State mismatch");
+        }
+
+        if (query["error"] is { Length: > 0 } error)
+        {
+            var description = query["error_description"] ?? error;
+            throw new InvalidOperationException($"{providerName} authorization failed: {description}");
+        }
+
+        var code = query["code"];
+        if (string.IsNullOrEmpty(code))
+        {
+            throw new InvalidOperationException("Missing authorization code");
+        }
+
+        return code;
+    }
+
     /// <summary>
     /// 等待浏览器回调，或（浏览器无法访问 loopback 时，如 SSH 远程）等待用户
     /// 粘贴 code/重定向 URL。没有回调服务器时只用手动提示。

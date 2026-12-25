@@ -43,7 +43,7 @@ public sealed class OpenAiCodexOAuth(HttpClient? httpClient = null) : IOAuthAuth
             [
                 new AuthSelectOption(BrowserLoginMethod, "Browser login (default)"),
                 new AuthSelectOption(DeviceCodeLoginMethod, "Device code login (headless)"),
-            ]), cancellationToken).ConfigureAwait(false);
+            ], Default: BrowserLoginMethod), cancellationToken).ConfigureAwait(false);
 
         return method switch
         {

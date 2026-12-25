@@ -66,6 +66,15 @@ public interface IProvider
     /// </summary>
     string? GetDefaultModelId() => null;
 
+    /// <summary>该 provider 是否声明了动态默认模型推荐（对应 TS 可选成员 <c>getDefaultModelId !== undefined</c>）。</summary>
+    bool HasDynamicDefaultModel => false;
+
+    /// <summary>是否真正提供图片生成能力（区分静态实现能力接口的包装类）。</summary>
+    bool SupportsImages => this is IImagesProvider;
+
+    /// <summary>是否真正提供分类能力（区分静态实现能力接口的包装类）。</summary>
+    bool SupportsClassification => this is IClassifierProvider;
+
     /// <summary>
     /// 动态 provider 的目录刷新实现。返回 null 表示静态 provider——对应 TS 可选成员
     /// <c>refreshModels</c> 的「缺失」语义：<c>Models.refresh()</c> 会跳过它。

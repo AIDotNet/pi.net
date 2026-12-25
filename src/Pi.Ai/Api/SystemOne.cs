@@ -258,9 +258,6 @@ public static class SystemOne
         "image/png", "image/jpeg", "image/webp",
     };
 
-    /// <summary>Clef 每次请求最多接收的图片数。</summary>
-    private const int MaxDataUrlImages = 4;
-
     /// <summary>按服务的形态把上下文图片加进 <paramref name="request"/>。对应 TS <c>addImages</c>。</summary>
     private static void AddImages(
         string label,
@@ -269,13 +266,16 @@ public static class SystemOne
         IReadOnlyList<ImageContent> images,
         SystemOneWireRequest request)
     {
+        // 发请求前按模型声明的上限校验：超过服务端上限的请求会白白上传全部图片（如 Clef 4 张、Clef 2 32 张）。
+        var maxImages = model.InputLimits?.Images?.MaxPerRequest;
+        if (maxImages is { } limit && images.Count > limit)
+        {
+            throw new InvalidOperationException(
+                $"{label} accepts at most {limit} images for {model.Id}, got {images.Count}");
+        }
+
         if (input == SystemOneImageInput.Images)
         {
-            if (images.Count > MaxDataUrlImages)
-            {
-                throw new InvalidOperationException(
-                    $"{label} accepts at most {MaxDataUrlImages} images for {model.Id}, got {images.Count}");
-            }
             request.Images = [.. images.Select(image =>
             {
                 var mimeType = image.MimeType ?? string.Empty;

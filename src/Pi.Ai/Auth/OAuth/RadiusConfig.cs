@@ -60,6 +60,9 @@ public sealed record RadiusGatewayConfig
 
     public required IReadOnlyList<RadiusGatewayModel> Models { get; init; }
 
+    /// <summary>网关为当前账户推荐的默认 chat 模型 id（上游 1.11.0 <c>defaultModel</c>）。</summary>
+    public string? DefaultModel { get; init; }
+
     /// <summary>上游 1.7.0：网关用 <c>decision</c>（不是 <c>classifiers</c>）承载决策模型。</summary>
     public IReadOnlyList<RadiusGatewayClassifierModel> Decision { get; init; } = [];
 
@@ -165,8 +168,31 @@ public static class RadiusConfig
 
         return new RadiusGatewayConfig
         {
-            BaseUrl = baseUrl, Models = parsed, Decision = decision, Images = images,
+            BaseUrl = baseUrl,
+            Models = parsed,
+            DefaultModel = config.Str("defaultModel"),
+            Decision = decision,
+            Images = images,
         };
+    }
+
+    /// <summary>网关的 origin（<c>scheme://host[:port]</c>），用于绑定凭据与目录来源。</summary>
+    public static string GatewayOrigin(string gateway)
+        => new Uri(NormalizeGatewayUrl(gateway)).GetLeftPart(UriPartial.Authority);
+
+    /// <summary>
+    /// 校验凭据由当前网关签发，防止把一个网关的 token 发往另一个配置的网关。
+    /// 未记录 <see cref="Credential.OAuth.Gateway"/> 的历史凭据放行。对应 TS <c>assertRadiusCredentialGateway</c>。
+    /// </summary>
+    public static void AssertCredentialGateway(Credential.OAuth credential, string gateway)
+    {
+        var issuer = credential.Gateway;
+        var origin = GatewayOrigin(gateway);
+        if (issuer is not null && !string.Equals(issuer, origin, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"This Radius sign-in is from {issuer}, not {origin}. Sign in to Radius again.");
+        }
     }
 
     private static bool IsGatewayClassifier(JsonObject value)

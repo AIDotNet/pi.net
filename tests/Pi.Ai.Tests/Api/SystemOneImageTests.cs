@@ -258,9 +258,13 @@ public class SystemOneImageTests
     public async Task ClefRejectsMoreThanFourImagesBeforeSending()
     {
         var images = Enumerable.Range(0, 5).Select(_ => Image("cG5n", "image/png")).ToArray();
+        var model = ImageModel(api: CloudflareWorkersAiSystemOne.ApiName, id: "@cf/cloudflare/clef-flash") with
+        {
+            InputLimits = new ModelInputLimits { Images = new ModelImageInputLimits { MaxPerRequest = 4 } },
+        };
 
         var result = await CloudflareWorkersAiSystemOne.ClassifyAsync(
-            ImageModel(api: CloudflareWorkersAiSystemOne.ApiName, id: "@cf/cloudflare/clef-flash"),
+            model,
             WithImages(images),
             new ClassifierOptions { ApiKey = "key" },
             ClientThatMustNotBeCalled());
@@ -269,6 +273,31 @@ public class SystemOneImageTests
         Assert.Equal(
             "Cloudflare Workers AI accepts at most 4 images for @cf/cloudflare/clef-flash, got 5",
             result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Clef2AllowsUpTo32ImagesAndRejects33BeforeSending()
+    {
+        var seen = new List<(JsonObject Body, System.Net.Http.Headers.HttpRequestHeaders Headers)>();
+        var clef2 = ModelCatalog.LoadFromResource("cloudflare-workers-ai").ClassifierModels["@cf/cloudflare/clef-2"];
+
+        var ok = await CloudflareWorkersAiSystemOne.ClassifyAsync(
+            clef2,
+            WithImages(Enumerable.Range(0, 5).Select(_ => Image("cG5n", "image/png")).ToArray()),
+            new ClassifierOptions { ApiKey = "key" },
+            Client((_, _) => CloudflareDirect(), seen));
+        Assert.Equal(ClassifierStopReason.Stop, ok.StopReason);
+        Assert.Equal(5, seen[0].Body["input"]!.AsObject()["images"]!.AsArray().Count);
+
+        var tooMany = await CloudflareWorkersAiSystemOne.ClassifyAsync(
+            clef2,
+            WithImages(Enumerable.Range(0, 33).Select(_ => Image("cG5n", "image/png")).ToArray()),
+            new ClassifierOptions { ApiKey = "key" },
+            ClientThatMustNotBeCalled());
+        Assert.Equal(ClassifierStopReason.Error, tooMany.StopReason);
+        Assert.Equal(
+            "Cloudflare Workers AI accepts at most 32 images for @cf/cloudflare/clef-2, got 33",
+            tooMany.ErrorMessage);
     }
 
     [Fact]

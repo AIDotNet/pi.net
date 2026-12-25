@@ -25,8 +25,41 @@ public sealed class TerminalOptions
     public required Action<byte[]> OnData { get; init; }
 }
 
-/// <summary>终端的前台作业：进程组 id，以及系统给出时的组长名。对应 TS <c>TerminalForeground</c>。</summary>
-public readonly record struct TerminalForeground(long Pid, string? Name);
+/// <summary>终端前台状态类别。对应 TS <c>TerminalForeground["kind"]</c>。</summary>
+public enum TerminalForegroundKind
+{
+    /// <summary>程序自身在前台（例如 shell 停在提示符）。</summary>
+    Program,
+
+    /// <summary>程序启动的子作业在前台（例如编辑器）。</summary>
+    Job,
+
+    /// <summary>系统无法判断（如 Windows，无进程组概念）。</summary>
+    Unknown,
+}
+
+/// <summary>
+/// 终端的前台状态：程序本身（<see cref="TerminalForegroundKind.Program"/>）、其启动的作业
+/// （<see cref="TerminalForegroundKind.Job"/>，带进程组 id 与组长名），或无法判断
+/// （<see cref="TerminalForegroundKind.Unknown"/>）。对应 TS v1.11.0 <c>TerminalForeground</c>。
+/// </summary>
+public readonly record struct TerminalForeground(
+    TerminalForegroundKind Kind,
+    long Pid = 0,
+    string? Name = null)
+{
+    /// <summary>兼容构造：表示前台作业。</summary>
+    public TerminalForeground(long pid, string? name)
+        : this(TerminalForegroundKind.Job, pid, name)
+    {
+    }
+
+    public static TerminalForeground Program { get; } = new(TerminalForegroundKind.Program);
+
+    public static TerminalForeground Unknown { get; } = new(TerminalForegroundKind.Unknown);
+
+    public static TerminalForeground Job(long pid, string? name = null) => new(TerminalForegroundKind.Job, pid, name);
+}
 
 /// <summary>
 /// pi-env 守护进程伪终端里的一个程序。程序退出、<see cref="Close"/> 杀掉它，或连接丢失（守护进程会杀掉它）时结束。
@@ -79,17 +112,49 @@ public sealed class RemoteTerminal
     public void Close() => _abort.Cancel();
 
     /// <summary>
-    /// 程序不在前台时终端里的前台作业（shell 跑起来的东西，例如编辑器）；程序自己在前台（shell 停在提示符）时为
-    /// <see langword="null"/>。终端结束后抛出。对应 TS <c>foreground()</c>。
+    /// 查询终端当前前台状态（程序本身、前台作业或 unknown）。兼容 v1.11.0 带 <c>kind</c> 的新协议与旧版
+    /// <c>foreground</c> 包装格式。终端结束后抛出。对应 TS <c>foreground()</c>。
     /// </summary>
-    public async Task<TerminalForeground?> ForegroundAsync()
+    public async Task<TerminalForeground> ForegroundStateAsync()
     {
         var reply = await RequestAsync(
             "ptyForeground", new JsonObject { ["target"] = _id }, null, _abort.Token).ConfigureAwait(false);
-        if (reply.Json["foreground"] is not JsonObject foreground) return null;
-        var pid = foreground["pid"]?.GetValue<long>() ?? 0;
-        var name = foreground["name"]?.GetValue<string>();
-        return new TerminalForeground(pid, string.IsNullOrEmpty(name) ? null : name);
+        return ParseForegroundReply(reply.Json);
+    }
+
+    /// <summary>
+    /// 程序不在前台时终端里的前台作业；程序自己在前台或无法判断时为 <see langword="null"/>。
+    /// 保留原有可空返回签名以兼容调用方，底层已支持 v1.11.0 协议。
+    /// </summary>
+    public async Task<TerminalForeground?> ForegroundAsync()
+    {
+        var state = await ForegroundStateAsync().ConfigureAwait(false);
+        return state.Kind == TerminalForegroundKind.Job ? state : null;
+    }
+
+    /// <summary>解析 <c>ptyForeground</c> 应答：优先读取 v1.11.0 <c>kind</c> 字段，无则回退旧版 <c>foreground</c>。</summary>
+    internal static TerminalForeground ParseForegroundReply(JsonObject json)
+    {
+        if (EnvJson.Str(json, "kind") is { } kind)
+        {
+            if (kind == "job")
+            {
+                var pid = EnvJson.Long(json, "pid") ?? 0;
+                var name = EnvJson.Str(json, "name");
+                return TerminalForeground.Job(pid, string.IsNullOrEmpty(name) ? null : name);
+            }
+
+            return kind == "unknown" ? TerminalForeground.Unknown : TerminalForeground.Program;
+        }
+
+        if (json["foreground"] is JsonObject legacy)
+        {
+            var pid = EnvJson.Long(legacy, "pid") ?? 0;
+            var name = EnvJson.Str(legacy, "name");
+            return TerminalForeground.Job(pid, string.IsNullOrEmpty(name) ? null : name);
+        }
+
+        return TerminalForeground.Program;
     }
 
     private void Fire(string op, JsonObject json, byte[]? payload)
@@ -114,8 +179,22 @@ public sealed class RemoteTerminal
 /// <summary>在 <paramref name="connection"/> 背后守护进程的新伪终端里启动一个程序。对应 TS <c>openTerminal()</c>。</summary>
 public static class Terminals
 {
+    private static async Task RequireTerminalsAsync(Connection connection)
+    {
+        var info = await connection.InfoAsync().ConfigureAwait(false);
+        if (info.Os == "windows" && (info.Features is null || !info.Features.Contains("pty", StringComparer.Ordinal)))
+        {
+            throw new RemoteError(new JsonObject
+            {
+                ["code"] = "not_supported",
+                ["message"] = "The pi-env daemon cannot run terminals on Windows; update it",
+            });
+        }
+    }
+
     public static async Task<RemoteTerminal> OpenAsync(Connection connection, TerminalOptions options)
     {
+        await RequireTerminalsAsync(connection).ConfigureAwait(false);
         var abort = new CancellationTokenSource();
         var started = new TaskCompletionSource<RemoteTerminal>(TaskCreationOptions.RunContinuationsAsynchronously);
         var exitCode = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
