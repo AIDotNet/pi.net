@@ -1346,13 +1346,25 @@ public sealed class RemoteExecutionEnv : IExecutionEnv
             }
 
             var spillPath = EnvJson.Str(remote.Fields, "spillPath");
+            ProcessExitedInfo? exited = null;
+            if (EnvJson.Long(remote.Fields, "exitCode") is { } exitCode
+                && EnvJson.Long(remote.Fields, "exitedAfterMs") is { } afterMs)
+            {
+                exited = new ProcessExitedInfo((int)exitCode, afterMs);
+            }
+
             var failure = remote.Code switch
             {
                 "timeout" => new ExecutionError(
                     ExecutionErrorCode.Timeout,
                     FormattableString.Invariant($"timeout:{timeout}"),
-                    spillPath: spillPath),
-                "aborted" => new ExecutionError(ExecutionErrorCode.Aborted, "aborted", spillPath: spillPath),
+                    spillPath: spillPath,
+                    exited: exited),
+                "aborted" => new ExecutionError(
+                    ExecutionErrorCode.Aborted,
+                    "aborted",
+                    spillPath: spillPath,
+                    exited: exited),
                 "shell_unavailable" => new ExecutionError(
                     ExecutionErrorCode.ShellUnavailable,
                     remote.Message,

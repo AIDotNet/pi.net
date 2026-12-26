@@ -273,7 +273,8 @@ public sealed class RadiusOAuth : IOAuthAuth
         string UserCode,
         string VerificationUri,
         int ExpiresIn,
-        int? Interval);
+        int? Interval,
+        string? VerificationUriComplete = null);
 
     private async Task<DeviceAuthorizationResponse> RequestDeviceAuthorizationAsync(
         CancellationToken cancellationToken)
@@ -305,9 +306,14 @@ public sealed class RadiusOAuth : IOAuthAuth
             throw new InvalidOperationException("Radius OAuth device authorization response is missing required fields");
         }
 
+        var verificationUriComplete = OAuthHttp.TrustedHttpUrl(data.Str("verification_uri_complete"));
         return new DeviceAuthorizationResponse(
-            deviceCode, userCode, verificationUri, (int)expiresIn,
-            Interval: data.PositiveInt("interval"));
+            deviceCode,
+            userCode,
+            verificationUri,
+            (int)expiresIn,
+            data.PositiveInt("interval"),
+            verificationUriComplete);
     }
 
     private async Task<Credential.OAuth> LoginWithDeviceCodeAsync(
@@ -315,7 +321,11 @@ public sealed class RadiusOAuth : IOAuthAuth
     {
         var device = await RequestDeviceAuthorizationAsync(cancellationToken).ConfigureAwait(false);
         interaction.Notify(new AuthEvent.DeviceCode(
-            device.UserCode, device.VerificationUri, device.Interval, device.ExpiresIn));
+            device.UserCode,
+            device.VerificationUri,
+            device.Interval,
+            device.ExpiresIn,
+            device.VerificationUriComplete));
 
         return await DeviceCodeFlow.PollAsync(new DeviceCodePollOptions<Credential.OAuth>
         {

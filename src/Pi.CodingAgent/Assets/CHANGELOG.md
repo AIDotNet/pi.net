@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.0] - 2026-12-26
+
+Aligned with upstream `pi` v1.12.0 (`145f6b3a1`). See repository-root `CHANGELOG.md` and `docs/v1.12.0-disposition.md`.
+
+- Preferred-provider ordering for login/OAuth UI; Radius device-code `verification_uri_complete`; generic Google AI Ultra sign-in errors.
+- Radius MCP install copy; bash timeout `startedAt` after spawn; `semver` 7.8.6 in bundled `package.json`.
+- Durable/env exited-process metadata on timeout; compaction summaries without `maxTokens` cap; tool API `caller` field.
+
 ## [1.11.1] - 2026-12-26
 
 Patch release of `pi.net` on the upstream `pi` v1.11.0 baseline (`968e93846`), incorporating PR #8 (remaining v1.11.0 parity,

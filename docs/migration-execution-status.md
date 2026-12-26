@@ -4,7 +4,21 @@
 [migration-plan.md](./migration-plan.md) 与 [porting-status.md](./porting-status.md)
 保留历史阶段说明；其汇总快照早于当前代码，不应用来推断当前完成度。
 
-## 当前口径（2026-12-16，对齐上游 v1.10.0）
+## 当前口径（2026-12-26，对齐上游 v1.12.0）
+
+- **上游目标版本：`v1.12.0`**（tag `145f6b3a1`，2026-12-25；自 `v1.11.0`=`968e93846` 起）。
+  `packages/*/CHANGELOG.md` 的 1.12.0 共 **28 条** published 变更，逐条处置见
+  [upstream-1.12.0-delta.md](./upstream-1.12.0-delta.md) 与 [v1.12.0-disposition.md](./v1.12.0-disposition.md)：
+  **12 已移植 / 16 ➖ 不适用 / 0 待移植**。chord 1.12.0（app kit / workers / plugins）按有意收窄记 ➖；
+  `RemoteExecutionEnv.stagedWrite`、Windows 无控制台 daemon、macOS Roam/TMPDIR 等记 ➖ 或 ERNDL-2001 后续。
+- **端口版本：`1.12.0`**（`Directory.Build.props` 的 `<Version>` 为唯一来源）。
+- **本轮落地**：PreferredProviders 与 OAuth UI；device_code `verificationUriComplete`；Google AI Ultra 通用再登录文案；
+  Radius MCP 文案与 `McpConfig.Add` 替换语义；coding-agent / durable `bash` 超时与 `ExecutionError.exited`；
+  durable `ToolExecutionApi.caller`；压缩摘要去掉 `maxTokens` 上限；`semver` 7.8.6（bundled package.json）。
+- **验证（2026-12-26）**：`dotnet build Pi.slnx -c Release -f net10.0` 0 错误；
+  `Pi.Ai.Tests` / `Pi.CodingAgent.Tests` 的 `V1120Tests` 定向全绿；全量 gate-tests / AOT 待 CI 或本机补跑。
+
+## 历史口径（2026-12-16，对齐上游 v1.10.0）
 - **上游目标版本：`v1.10.0`**（tag `23b38e60d`，2026-12-11；`v1.9.1`=`85d8aa110` 也包含在本轮）。
   `v1.9.0..v1.10.0` 共 340 个提交；`packages/*/CHANGELOG.md` 的 1.9.1/1.10.0 共 **50 条**
   published 变更，逐条处置见 [v1.10.0-disposition.md](./v1.10.0-disposition.md)：

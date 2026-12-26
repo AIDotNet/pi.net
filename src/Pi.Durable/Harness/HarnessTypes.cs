@@ -296,6 +296,9 @@ public interface IToolExecutionApi : IDocumentObserver, IDocumentReader
     /// </summary>
     long Now();
 
+    /// <summary>调用方：<c>model</c> 或 <c>tools</c>（嵌套调用）。对应 TS <c>ToolExecutionApi.caller</c>。</summary>
+    string Caller { get; }
+
     /// <summary>
     /// 追加运行输出；结果缺省 content 时成为内容。<paramref name="skipped"/> 计此块之前被省略的输出。
     /// </summary>

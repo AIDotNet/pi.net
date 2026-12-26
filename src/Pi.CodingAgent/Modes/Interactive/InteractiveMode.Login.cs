@@ -859,9 +859,9 @@ public partial class InteractiveMode
         ShowSelector(done =>
         {
             var selector = new ExtensionSelectorComponent(
-                $"Configure {providerName} MCP in {mcpPath}?",
+                $"Configure the {providerName} MCP for the best experience within Pi and to add web search?",
                 ["Yes", "No"],
-                option =>
+                async option =>
                 {
                     done();
                     if (option != "Yes")
@@ -869,9 +869,10 @@ public partial class InteractiveMode
                         return;
                     }
 
+                    bool replaced;
                     try
                     {
-                        McpConfig.Add(mcpPath, name, new McpServerConfig(config));
+                        replaced = McpConfig.Add(mcpPath, name, new McpServerConfig(config));
                     }
                     catch (Exception error)
                     {
@@ -880,7 +881,9 @@ public partial class InteractiveMode
                     }
 
                     // The MCP extension reads mcp.json when the session starts.
-                    _ = HandleReloadCommandAsync();
+                    await HandleReloadCommandAsync().ConfigureAwait(true);
+                    ShowStatus(
+                        $"{(replaced ? "Updated" : "Added")} MCP server \"{name}\" in {mcpPath} using the {providerName} login.");
                 },
                 () =>
                 {

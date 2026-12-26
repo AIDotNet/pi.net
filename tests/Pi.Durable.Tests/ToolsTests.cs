@@ -39,6 +39,8 @@ public class ToolsTests
 
         public string CallId => "call";
 
+        public string Caller => "model";
+
         public string? Wake => null;
 
         public object? Checkpoint => null;

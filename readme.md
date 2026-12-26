@@ -274,7 +274,7 @@ More detail per project in [samples/README.md](samples/README.md). Every flag an
 
 Implementation progress, phase-by-phase evidence, and known TypeScript/.NET differences are tracked in [docs/migration-execution-status.md](https://github.com/AIDotNet/pi.net/blob/main/docs/migration-execution-status.md).
 
-Currently aligned with upstream [`v1.11.0`](https://github.com/earendil-works/pi/releases/tag/v1.11.0) (`968e93846`); the per-commit and per-release-notes disposition is in [docs/v1.11.0-disposition.md](https://github.com/AIDotNet/pi.net/blob/main/docs/v1.11.0-disposition.md).
+Currently aligned with upstream [`v1.12.0`](https://github.com/earendil-works/pi/releases/tag/v1.12.0) (`145f6b3a1`); the per-release-notes disposition for v1.11.0→v1.12.0 is in [docs/v1.12.0-disposition.md](https://github.com/AIDotNet/pi.net/blob/main/docs/v1.12.0-disposition.md) (full v1.11.0 baseline: [docs/v1.11.0-disposition.md](https://github.com/AIDotNet/pi.net/blob/main/docs/v1.11.0-disposition.md)).
 
 ## Issues
 

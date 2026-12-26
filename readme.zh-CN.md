@@ -272,7 +272,7 @@ dotnet run --project samples/Pi.Samples.McpClient
 
 实施进度、逐阶段验收证据与已记录的 TypeScript/.NET 差异统一维护在 [docs/migration-execution-status.md](https://github.com/AIDotNet/pi.net/blob/main/docs/migration-execution-status.md)。
 
-当前对齐上游 [`v1.11.0`](https://github.com/earendil-works/pi/releases/tag/v1.11.0)（`968e93846`），逐提交与逐发布说明的处置见 [docs/v1.11.0-disposition.md](https://github.com/AIDotNet/pi.net/blob/main/docs/v1.11.0-disposition.md)。
+当前对齐上游 [`v1.12.0`](https://github.com/earendil-works/pi/releases/tag/v1.12.0)（`145f6b3a1`）；`v1.11.0`→`v1.12.0` 发布说明逐条处置见 [docs/v1.12.0-disposition.md](https://github.com/AIDotNet/pi.net/blob/main/docs/v1.12.0-disposition.md)（完整 v1.11.0 基线见 [docs/v1.11.0-disposition.md](https://github.com/AIDotNet/pi.net/blob/main/docs/v1.11.0-disposition.md)）。
 
 ## 问题反馈
 

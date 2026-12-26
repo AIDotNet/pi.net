@@ -67,9 +67,9 @@ public partial class InteractiveMode
             }
         }
 
-        // TS sorts in place with localeCompare; OrderBy is stable like Array.prototype.sort.
         return options
-            .OrderBy(option => option.Name, StringComparer.CurrentCulture)
+            .OrderBy(option => option, Comparer<AuthSelectorProvider>.Create((a, b) =>
+                Pi.Ai.Providers.PreferredProviders.CompareByIdName(a.Id, a.Name, b.Id, b.Name)))
             .ToList();
     }
 

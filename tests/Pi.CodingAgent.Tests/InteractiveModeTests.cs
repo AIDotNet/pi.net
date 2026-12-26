@@ -2164,7 +2164,7 @@ public sealed class InteractiveModeTests : SelectorTestFixture, IDisposable
 
         var selector = Assert.IsType<ExtensionSelectorComponent>(mode.EditorContainerChildrenForTests[^1]);
         var rendered = AnsiText.StripAnsi(string.Join("\n", selector.Render(120)));
-        Assert.Contains("Configure Radius MCP in", rendered);
+        Assert.Contains("Configure the Radius MCP for the best experience", rendered);
 
         selector.HandleInput("\n"); // 默认选中第一项 "Yes"
 

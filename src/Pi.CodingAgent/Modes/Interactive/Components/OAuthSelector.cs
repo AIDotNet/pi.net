@@ -5,6 +5,7 @@
 
 using System.Text.RegularExpressions;
 using Pi.Ai.Auth;
+using Pi.Ai.Providers;
 using Pi.Tui;
 using Pi.Tui.Components;
 
@@ -246,6 +247,9 @@ public sealed partial class OAuthSelectorComponent : Container, IFocusable
             var isSelected = i == _selectedIndex;
 
             var statusIndicator = FormatAuthSelectorProviderStatus(provider);
+            var partnerMarker = PreferredProviders.IsPreferredProvider(provider.Id)
+                ? theme.Fg("muted", " ✦")
+                : "";
             var authTypeLabel = _showAuthTypeLabels
                 ? theme.Fg(
                     "muted",
@@ -257,11 +261,11 @@ public sealed partial class OAuthSelectorComponent : Container, IFocusable
             {
                 var prefix = theme.Fg("accent", "→ ");
                 var text = theme.Fg("accent", provider.Name);
-                line = prefix + text + authTypeLabel + statusIndicator;
+                line = prefix + text + partnerMarker + authTypeLabel + statusIndicator;
             }
             else
             {
-                var text = $"  {theme.Fg("text", provider.Name)}";
+                var text = $"  {theme.Fg("text", provider.Name)}{partnerMarker}";
                 line = text + authTypeLabel + statusIndicator;
             }
 

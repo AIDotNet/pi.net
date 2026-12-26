@@ -265,6 +265,9 @@ public static class BashTool
                 WindowsHide = true,
             });
 
+            // 上游 1.12.0 #11613：shell 运行时间与超时截止从 spawn 返回起算，不含其后 stdin 写入等准备。
+            var startedAt = Environment.TickCount64;
+
             if (commandFromStdin && child.Stdin is { } stdin)
             {
                 // Node ignores a stdin write error (EPIPE when the shell exits first); the port
@@ -287,10 +290,7 @@ public static class BashTool
                 Shell.TrackDetachedChildPid(trackedPid);
             }
 
-            // 上游 1.5.1 #11613：记录 shell 启动时刻；并在「超时触发的那一刻」快照 shell 是否已
-            // 自行退出（以及退出时刻），用于区分「shell 先退出、后台进程继续写到超时」与
-            // 「shell 一直运行、被超时杀掉」。数组元素便于 Interlocked 跨线程安全写入。
-            var startedAt = Environment.TickCount64;
+            // 上游 1.5.1/1.12.0 #11613：在「超时触发的那一刻」快照 shell 是否已自行退出。
             var shellExitedAtDeadline = new long[1];
             var timedOut = false;
             System.Threading.Timer? timeoutHandle = null;

@@ -18,7 +18,7 @@ public static class GoogleInteractionsErrors
 {
     private const string UpgradeUrl = "https://ai.dev/ultra";
     private const string GuideUrl = "https://ai.dev/connect";
-    private const string SignInAgain = "Run /login to sign in again.";
+    private const string SignInAgain = "Please sign in again.";
     // Google 在没有重置时间时会返回短默认 Retry-After（如 30s）；只有 >= 300s 才视作真实配额重置时间。
     private const double MinResetSeconds = 300;
 

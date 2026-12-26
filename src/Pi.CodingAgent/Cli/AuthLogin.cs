@@ -540,7 +540,7 @@ internal static class AuthLoginCommand
             var replaced = options.ApplyMcpPlan(plan);
             options.Terminal.Write(
                 $"{(replaced ? "Updated" : "Added")} MCP server \"{plan.Name}\" in {plan.McpPath} " +
-                $"to use the {provider.Name} login.");
+                $"using the {provider.Name} login.");
         }
         catch (Exception error)
         {

@@ -3,6 +3,17 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [1.12.0] - 2026-12-26
+
+跟随上游 `pi` v1.12.0（`145f6b3a1`，2026-12-25）的 published 变更逐条迁移；
+28 条发布说明处置见 `docs/upstream-1.12.0-delta.md` 与 `docs/v1.12.0-disposition.md`（**12 已移植 / 16 ➖ 不适用**）。
+
+- **ai**：`PreferredProviders`（Radius / OpenRouter 排序与登录列表）；`device_code` 事件可选 `verificationUriComplete`；Google AI Ultra 登录/401 文案改为 “Please sign in again”。
+- **coding-agent**：Radius MCP 安装与登录文案；合作方 OAuth 列表 ✦ 标记；`bash` 超时从 `spawn` 返回后起算（#11613）；`semver` 7.8.6（`Assets/package.json`）；`McpConfig.Add` 返回是否替换同名 server。
+- **durable / env**：`ExecutionError.exited`（`exitCode` / `exitedAfterMs`）；`bash`/`powershell` 超时消息含 shell 退出码与耗时；`IToolExecutionApi.Caller`（`model` / `tools`）；压缩摘要请求不再附带 `maxTokens` 上限（#13546）。
+- **chord / env 宿主**：11 条 chord 与 macOS Roam/Windows 无控制台 daemon/`stagedWrite` 等按 disposition 记 **➖ 不适用** 或后续（ERNDL-2001）。
+- **verified**：`dotnet build Pi.slnx -c Release -f net10.0` 0 错误；`Pi.Ai.Tests` / `Pi.CodingAgent.Tests` 中 `V1120Tests` 全绿；版本三处为 `1.12.0`。
+
 ## [1.11.1] - 2026-12-26
 
 `pi.net` 补丁版本：上游基线仍为 `pi` v1.11.0（`968e93846`），包含 PR #8 的 v1.11.0 遗留缺口补齐与合并前审查修正，

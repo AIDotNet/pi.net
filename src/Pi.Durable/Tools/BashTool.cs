@@ -119,7 +119,14 @@ public static class BashTool
                 if (error.Code == ExecutionErrorCode.Aborted && context.AbortSignal is { IsCancellationRequested: true })
                     throw error;
                 if (error.Code == ExecutionErrorCode.Timeout)
-                    throw new InvalidOperationException($"Command timed out after {timeout} seconds");
+                {
+                    var message = error.Exited is { } exited
+                        ? $"Command timed out after {timeout} seconds. The shell exited with code {exited.ExitCode} " +
+                          $"after {exited.AfterMs / 1000.0:0.0} seconds, but background processes it started kept " +
+                          "writing output until the timeout."
+                        : $"Command timed out after {timeout} seconds";
+                    throw new InvalidOperationException(message);
+                }
                 if (error.Code == ExecutionErrorCode.Aborted)
                     throw new InvalidOperationException("Command aborted");
                 throw error;

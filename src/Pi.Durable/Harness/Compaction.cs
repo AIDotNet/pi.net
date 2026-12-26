@@ -41,8 +41,6 @@ internal abstract record CompactionCheckpoint
 
         public required ConversationStreamOptions StreamOptions { get; init; }
 
-        public long MaxTokens { get; init; }
-
         /// <summary>范围选择的上下文中最新条目。</summary>
         public required EntryId Tail { get; init; }
 
@@ -66,7 +64,6 @@ internal abstract record CompactionCheckpoint
                 _ => throw new ArgumentOutOfRangeException(),
             },
             ["streamOptions"] = JsonTrees.ToTree(StreamOptions),
-            ["maxTokens"] = MaxTokens,
             ["tail"] = Tail.Value,
             ["firstKept"] = FirstKept.Value,
         };
@@ -92,7 +89,6 @@ internal abstract record CompactionCheckpoint
                 StreamOptions = json.TryGetValue("streamOptions", out var streamOptions) && streamOptions is not null
                     ? JsonTrees.Deserialize<ConversationStreamOptions>(streamOptions)
                     : new ConversationStreamOptions(),
-                MaxTokens = Convert.ToInt64(json["maxTokens"]),
                 Tail = EntryId.From(Convert.ToInt64(json["tail"]!)),
                 FirstKept = EntryId.From(Convert.ToInt64(json["firstKept"]!)),
             };
@@ -132,7 +128,6 @@ internal abstract record CompactionCheckpoint
                 Model = request.Model,
                 ThinkingLevel = request.ThinkingLevel,
                 StreamOptions = request.StreamOptions,
-                MaxTokens = request.MaxTokens,
                 Tail = request.Tail,
                 FirstKept = request.FirstKept,
                 Until = until,
@@ -274,9 +269,6 @@ public static partial class Compaction
             Model = reference,
             ThinkingLevel = agent.ThinkingLevel,
             StreamOptions = settings.Stream,
-            MaxTokens = Math.Min(
-                (long)Math.Floor(0.8 * policy.ReserveTokens),
-                model.MaxTokens > 0 ? model.MaxTokens : long.MaxValue),
             Tail = view.Entries.Aggregate(firstKept, (tail, entry) => entry.Id > tail ? entry.Id : tail),
             FirstKept = firstKept,
         };
@@ -328,7 +320,7 @@ public static partial class Compaction
         // 延后选项不转发：摘要化不延后。
         var options = await Provider.RequestOptionsAsync(
             runtime, new ConversationStreamOptions { }, request.ThinkingLevel,
-            maxTokens: Math.Min(request.MaxTokens, int.MaxValue), cacheRetention: "none").ConfigureAwait(false);
+            maxTokens: null, cacheRetention: "none").ConfigureAwait(false);
         var message = await runtime.Models.CompleteSimpleAsync(model, messages, options).ConfigureAwait(false);
         // 中止标记或关闭：中止调用或恢复的任务处理已提交状态。
         runtime.Signal.ThrowIfCancellationRequested();
@@ -421,7 +413,6 @@ public static partial class Compaction
                     Model = checkpoint.Model,
                     ThinkingLevel = checkpoint.ThinkingLevel,
                     StreamOptions = checkpoint.StreamOptions,
-                    MaxTokens = checkpoint.MaxTokens,
                     Tail = checkpoint.Tail,
                     FirstKept = checkpoint.FirstKept,
                 }.ToJson(),

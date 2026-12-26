@@ -205,6 +205,6 @@ public class GoogleAiUltraOAuthTests
         using var revokedHttp = new HttpClient(revokedHandler);
         var revokedOauth = new GoogleAiUltraOAuth(new GoogleAiUltra.Client("cid", "secret"), revokedHttp);
         var err = await Assert.ThrowsAsync<InvalidOperationException>(() => revokedOauth.RefreshAsync(initial));
-        Assert.Contains("Run /login to sign in again.", err.Message);
+        Assert.Contains("Please sign in again.", err.Message);
     }
 }

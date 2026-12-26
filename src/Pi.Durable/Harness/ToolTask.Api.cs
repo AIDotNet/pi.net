@@ -120,6 +120,7 @@ public static partial class ToolTask
         ToolOutput.Progress progress,
         Action assertLive,
         OutputLimits limits,
+        string caller,
         string? wake = null,
         object? checkpoint = null) : RuntimeDocumentFaces(runtime, runtime), IToolExecutionApi
     {
@@ -131,6 +132,8 @@ public static partial class ToolTask
         public ConversationId ConversationId => runtime.ConversationId;
 
         public string CallId => call.Id;
+
+        public string Caller => caller;
 
         public string? Wake => wake;
 

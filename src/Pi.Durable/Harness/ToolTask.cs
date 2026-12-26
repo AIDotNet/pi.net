@@ -562,7 +562,11 @@ public static partial class ToolTask
         var wake = resume?.Wake ?? (resume is null ? null : resume.Wait.Signals is { Count: > 0 }
             ? "signal"
             : resume.Wait.Until is { } until && until <= runtime.Now() ? "time" : null);
-        var api = new ToolApi(runtime, call, reported, progress, AssertLive, limits, wake, resume?.Wait.Checkpoint);
+        var caller = task.Input is JsonDict runInput
+            && ToolTaskInput.FromJson(runInput) is ToolTaskInput.Nested
+            ? "tools"
+            : "model";
+        var api = new ToolApi(runtime, call, reported, progress, AssertLive, limits, caller, wake, resume?.Wait.Checkpoint);
         ToolExecutionResult result;
         var ending = Completed;
         try

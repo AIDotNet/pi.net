@@ -18,7 +18,7 @@ public sealed class GoogleAiUltraOAuth : IOAuthAuth
     private const string Scopes = "openid email profile " + QuotaScope;
     private const string CallbackPath = "/oauth2callback";
     private const int CallbackTimeoutMs = 10 * 60 * 1000;
-    private const string SignInAgain = "Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again.";
+    private const string SignInAgain = "Your Google AI Ultra plan sign-in is no longer valid. Please sign in again.";
     private const string UnpaidServicesTermsUrl = "https://ai.google.dev/gemini-api/terms#unpaid-services";
 
     private readonly GoogleAiUltra.Client _client;
@@ -103,18 +103,7 @@ public sealed class GoogleAiUltraOAuth : IOAuthAuth
             return cb.Value;
 
         var manual = ((CallbackOrManualInput<Credential.OAuth>.Manual)result).Input.Trim();
-        var url = new Uri(manual);
-        var paramsMap = System.Web.HttpUtility.ParseQueryString(url.Query);
-        if (paramsMap["state"] != state)
-            throw new InvalidOperationException("Sign-in state mismatch");
-        var error = paramsMap["error"];
-        if (error == "access_denied")
-            throw new InvalidOperationException("Sign-in was canceled");
-        if (!string.IsNullOrEmpty(error))
-            throw new InvalidOperationException($"Google sign-in failed: {error}");
-        var code = paramsMap["code"];
-        if (string.IsNullOrEmpty(code))
-            throw new InvalidOperationException("Missing authorization code");
+        var code = OAuthCallbackFlow.AuthorizationCodeFromRedirect(manual, "Google AI Ultra plan", state);
         return await Finish(code).ConfigureAwait(false);
     }
 

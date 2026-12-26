@@ -62,14 +62,23 @@ public enum ExecutionErrorCode
     Unknown,
 }
 
+/// <summary>命令自身进程在超时/中止前已退出时的退出信息。对应 TS <c>ExecutionError.exited</c>。</summary>
+public sealed record ProcessExitedInfo(int ExitCode, long AfterMs);
+
 /// <summary>命令执行失败。对应 TS <c>ExecutionError</c>。</summary>
 public sealed class ExecutionError : Exception
 {
-    public ExecutionError(ExecutionErrorCode code, string message, Exception? cause = null, string? spillPath = null)
+    public ExecutionError(
+        ExecutionErrorCode code,
+        string message,
+        Exception? cause = null,
+        string? spillPath = null,
+        ProcessExitedInfo? exited = null)
         : base(message, cause)
     {
         Code = code;
         SpillPath = spillPath;
+        Exited = exited;
     }
 
     /// <summary>超时或中止后已落盘溢出的完整输出文件。</summary>
@@ -87,6 +96,9 @@ public sealed class ExecutionError : Exception
     };
 
     public ExecutionErrorCode Code { get; }
+
+    /// <summary>仅当命令进程在超时或中止前已退出时设置（后台仍可能继续写管道）。</summary>
+    public ProcessExitedInfo? Exited { get; }
 }
 
 /// <summary>文件或目录条目信息。对应 TS <c>FileInfo</c>。</summary>

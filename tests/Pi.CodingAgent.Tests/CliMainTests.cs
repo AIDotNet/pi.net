@@ -2,6 +2,7 @@ using Pi.Ai.Models;
 using Pi.Ai.Types;
 using Pi.CodingAgent.Cli;
 using Pi.CodingAgent.Core;
+using Pi.CodingAgent.Utils;
 using Xunit;
 
 namespace Pi.CodingAgent.Tests;
@@ -12,6 +13,8 @@ namespace Pi.CodingAgent.Tests;
 /// </summary>
 public class CliMainTests
 {
+    private static string PlainError(TextWriter error) => AnsiText.StripAnsi(error.ToString() ?? string.Empty).Trim();
+
     // ------------------------------------------------------------------ isTruthyEnvFlag
 
     [Theory]
@@ -182,7 +185,7 @@ public class CliMainTests
         var codes = new List<int>();
         Main.ValidateForkFlags(parsed, error, codes.Add);
 
-        Assert.Equal(expectedMessage, error.ToString().Trim());
+        Assert.Equal(expectedMessage, PlainError(error));
         Assert.Equal([1], codes);
     }
 
@@ -195,7 +198,7 @@ public class CliMainTests
 
         Assert.Equal(
             "Error: --fork cannot be combined with --session, --continue, --resume, --no-session",
-            error.ToString().Trim());
+            PlainError(error));
     }
 
     // ------------------------------------------------------------------ validateSessionIdFlags
@@ -219,7 +222,7 @@ public class CliMainTests
         var codes = new List<int>();
         Main.ValidateSessionIdFlags(parsed, error, codes.Add);
 
-        Assert.Equal("Error: --session-id cannot be combined with --session, --continue", error.ToString().Trim());
+        Assert.Equal("Error: --session-id cannot be combined with --session, --continue", PlainError(error));
         Assert.Equal([1], codes);
     }
 
@@ -234,7 +237,7 @@ public class CliMainTests
         var codes = new List<int>();
         Main.ValidateSessionIdFlags(new Args { SessionId = sessionId }, error, codes.Add);
 
-        Assert.StartsWith("Error: ", error.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("Error: ", PlainError(error), StringComparison.Ordinal);
         Assert.Equal([1], codes);
     }
 
@@ -264,11 +267,11 @@ public class CliMainTests
             ],
             error);
 
-        var lines = error.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        var lines = PlainError(error).Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(3, lines.Length);
-        Assert.EndsWith("Error: boom", lines[0], StringComparison.Ordinal);
-        Assert.EndsWith("Warning: careful", lines[1], StringComparison.Ordinal);
-        Assert.EndsWith("fyi", lines[2], StringComparison.Ordinal);
+        Assert.Equal("Error: boom", lines[0]);
+        Assert.Equal("Warning: careful", lines[1]);
+        Assert.Equal("fyi", lines[2]);
     }
 
     // ------------------------------------------------------------------ resolveSessionPath

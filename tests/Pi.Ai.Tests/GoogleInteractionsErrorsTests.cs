@@ -79,8 +79,8 @@ public class GoogleInteractionsErrorsTests
     }
 
     [Theory]
-    [InlineData(401, """{"error":{"message":"Invalid credentials"}}""", "Run /login to sign in again.")]
-    [InlineData(403, """{"error":{"message":"Insufficient scope","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}""", "Run /login to sign in again.")]
+    [InlineData(401, """{"error":{"message":"Invalid credentials"}}""", "Please sign in again.")]
+    [InlineData(403, """{"error":{"message":"Insufficient scope","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}""", "Please sign in again.")]
     [InlineData(403, """{"error":{"message":"Disabled","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED"}]}}""", "currently unavailable in Pi")]
     [InlineData(403, """{"error":{"message":"Forbidden"}}""", "https://ai.dev/ultra")]
     [InlineData(500, """{"error":{"message":"Internal error"}}""", "Internal error")]

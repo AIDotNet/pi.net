@@ -47,7 +47,8 @@ public abstract record AuthEvent
         string UserCode,
         string VerificationUri,
         int? IntervalSeconds = null,
-        int? ExpiresInSeconds = null) : AuthEvent;
+        int? ExpiresInSeconds = null,
+        string? VerificationUriComplete = null) : AuthEvent;
 
     /// <summary>进度更新。对应 TS <c>{ type: "progress" }</c>。</summary>
     public sealed record Progress(string Message) : AuthEvent;

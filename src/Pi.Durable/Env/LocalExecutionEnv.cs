@@ -1134,6 +1134,7 @@ public sealed class LocalExecutionEnv : IExecutionEnv
         }
 
         var process = new Process();
+        long startedAt = 0;
         try
         {
             var startInfo = new ProcessStartInfo
@@ -1164,6 +1165,7 @@ public sealed class LocalExecutionEnv : IExecutionEnv
             }
             process.StartInfo = startInfo;
             process.Start();
+            startedAt = Environment.TickCount64;
         }
         catch (Exception error)
         {
@@ -1178,6 +1180,7 @@ public sealed class LocalExecutionEnv : IExecutionEnv
             TaskCreationOptions.RunContinuationsAsynchronously);
         var settled = false;
         var timedOut = false;
+        var processExitedAtDeadline = new long[1];
         ExecutionError? callbackError = null;
         ExecutionError? spillError = null;
         var gate = new object();
@@ -1374,6 +1377,11 @@ public sealed class LocalExecutionEnv : IExecutionEnv
             var timer = new Timer(_ =>
             {
                 timedOut = true;
+                if (process.HasExited)
+                {
+                    Interlocked.Exchange(ref processExitedAtDeadline[0], Environment.TickCount64);
+                }
+
                 KillThisTree();
             }, null, timeoutValue, Timeout.Infinite);
             _ = completion.Task.ContinueWith(_ => timer.Dispose(), CancellationToken.None,
@@ -1420,14 +1428,20 @@ public sealed class LocalExecutionEnv : IExecutionEnv
                 }
                 if (timedOut)
                 {
-                    var timeout = new ExecutionError(ExecutionErrorCode.Timeout, $"timeout:{options?.Timeout}");
+                    var timeout = new ExecutionError(
+                        ExecutionErrorCode.Timeout,
+                        $"timeout:{options?.Timeout}",
+                        exited: TryProcessExited(process, startedAt, processExitedAtDeadline));
                     lock (gate) timeout.SpillPath = spillPath;
                     Settle(Result<ShellExecResult, ExecutionError>.Err(timeout));
                     return;
                 }
                 if (signal is { IsCancellationRequested: true })
                 {
-                    var abortedError = new ExecutionError(ExecutionErrorCode.Aborted, "aborted");
+                    var abortedError = new ExecutionError(
+                        ExecutionErrorCode.Aborted,
+                        "aborted",
+                        exited: TryProcessExited(process, startedAt, processExitedAtDeadline));
                     lock (gate) abortedError.SpillPath = spillPath;
                     Settle(Result<ShellExecResult, ExecutionError>.Err(abortedError));
                     return;
@@ -1456,5 +1470,19 @@ public sealed class LocalExecutionEnv : IExecutionEnv
         });
 
         return await completion.Task.ConfigureAwait(false);
+    }
+
+    private static ProcessExitedInfo? TryProcessExited(Process process, long startedAt, long[] exitedAtDeadline)
+    {
+        var exitedAt = Interlocked.Read(ref exitedAtDeadline[0]);
+        if (exitedAt <= startedAt) return null;
+        try
+        {
+            return new ProcessExitedInfo(process.ExitCode, exitedAt - startedAt);
+        }
+        catch
+        {
+            return new ProcessExitedInfo(1, exitedAt - startedAt);
+        }
     }
 }
