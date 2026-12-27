@@ -102,15 +102,30 @@ internal sealed class JsExtensionRuntime : IDisposable
 
     private void Initialize()
     {
-        engine.SetValue("__piHost", new Dictionary<string, object?>(StringComparer.Ordinal)
+        // Plain JS object + ClrFunction rather than a CLR Dictionary of delegates:
+        // under Native AOT, Jint's reflective IDictionary member lookup and delegate
+        // wrapper need code the ILC has no reason to generate, failing every JS extension.
+        var hostObject = engine.Evaluate("({})").AsObject();
+        hostObject.Set("call", new Jint.Runtime.Interop.ClrFunction(engine, "call", (_, args) =>
         {
-            ["call"] = new Func<string, string?, string?>(host.Call),
-            ["log"] = new Action<string, string>(host.Log),
-            ["env"] = new Func<string>(host.EnvironmentJson),
-            ["platform"] = new Func<string>(host.Platform),
-            ["cwd"] = new Func<string>(() => host.Cwd),
-            ["importModule"] = new Func<string, string, JsValue>(ImportModule),
-        });
+            var method = args.Length > 0 ? args[0].AsString() : "";
+            var argsJson = args.Length > 1 && !args[1].IsNull() && !args[1].IsUndefined() ? args[1].AsString() : null;
+            var raw = host.Call(method, argsJson);
+            return raw is null ? JsValue.Null : JsValue.FromObject(engine, raw);
+        }));
+        hostObject.Set("log", new Jint.Runtime.Interop.ClrFunction(engine, "log", (_, args) =>
+        {
+            host.Log(args.Length > 0 ? args[0].AsString() : "log", args.Length > 1 ? args[1].AsString() : "");
+            return JsValue.Undefined;
+        }));
+        hostObject.Set("env", new Jint.Runtime.Interop.ClrFunction(engine, "env", (_, _) => JsValue.FromObject(engine, host.EnvironmentJson())));
+        hostObject.Set("platform", new Jint.Runtime.Interop.ClrFunction(engine, "platform", (_, _) => JsValue.FromObject(engine, host.Platform())));
+        hostObject.Set("cwd", new Jint.Runtime.Interop.ClrFunction(engine, "cwd", (_, _) => JsValue.FromObject(engine, host.Cwd)));
+        hostObject.Set("importModule", new Jint.Runtime.Interop.ClrFunction(engine, "importModule", (_, args) =>
+            ImportModule(
+                args.Length > 0 ? args[0].AsString() : "",
+                args.Length > 1 ? args[1].AsString() : host.Cwd)));
+        engine.SetValue("__piHost", hostObject);
 
         engine.Execute("globalThis.__pi_builtins = new Map();");
         engine.Execute(ExtensionRuntimeAssets.ReadText("prelude.js"), "pi:prelude");
