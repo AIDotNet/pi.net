@@ -67,8 +67,16 @@ pi update --extensions             # 按声明重新对齐
 | tools / commands / shortcuts / flags / `on()` / `exec` / 发消息 / 会话标题 / 工具开关 | 已桥接 |
 | `ctx.ui` 的 notify / select / confirm / input / editor / status / widget | 已桥接 |
 | `pi-ai`（`Type`、`StringEnum`、`uuidv7`）、`pi-coding-agent`（`defineTool`、`getAgentDir`、截断助手）、`pi-tui` 组件 | 已桥接 |
+| 模块加载：静态 `import` / `require`、顶层 `await`（如 `(await import("./chunk.js")).default`）、动态 `import()` | 已支持（`.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` 经 Babel 处理；`.cjs` 按纯 CommonJS 执行，请用 `require`） |
 | `registerMessageRenderer` / `registerEntryRenderer` / `registerToolRenderer` / `registerMarkdownTransformer` | 降级为警告：插件照常加载，自定义渲染不生效 |
 | `registerProvider` / `registerVirtualModel` / `registerMcpServer` / `ctx.ui.custom()` / `process.exit` / `fs.watch` | 直接抛错——静默忽略会让人以为注册成功了 |
+
+动态 `import()` 走宿主自己的模块解析（相对路径、`file:`、`node_modules`、`package.json` 入口、`node:*` 与
+`@earendil-works/*` shim、JSON），返回 Promise 形式的模块命名空间；失败会以真实原因 reject（可被 `try/catch`
+或 `.catch` 捕获），加载失败也会报具体根因而非 `Unexpected token 'import'` 或 `Module loading has been disabled`。
+要注意：**入口能加载 ≠ 插件全部能力可用**——像 `pi-subagents` 这类大包，入口的分包动态导入解决后，仍可能调用上表
+未桥接的 Node.js / Pi API（或依赖原生 addon、外部 socket/worker），会在调用点显式失败或降级；排查时同时看
+`GetExtensions().Errors`、实际注册的工具数和下表未桥接项。
 
 还有两条不是「没做完」而是设计如此：插件与宿主同进程、同权限，**插件不是安全边界**，只装信得过的；
 `async` 由宿主泵任务和定时器推进，没有常驻事件循环——等 socket、等 worker 的 Promise 不会落地，

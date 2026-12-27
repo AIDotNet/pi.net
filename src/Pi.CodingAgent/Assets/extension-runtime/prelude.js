@@ -138,6 +138,46 @@
     Promise.resolve().then(fn);
   };
 
+  // --------------------------------------------------------- dynamic import
+  //
+  // Babel rewrites `import(specifier)` to `__pi_dynamic_import(specifier, __dirname)`
+  // so Jint's own (disabled) module loader is never invoked. The host starts (or
+  // reuses) the target module and hands back a promise that resolves to its namespace
+  // once the module's top-level `await` has finished. It never blocks inside a
+  // microtask: Jint's job queue refuses to drain re-entrantly while a job is running,
+  // and the outer host entry point's promise pump drives everything to settlement.
+
+  globalThis.__pi_to_namespace = function (value) {
+    if (value !== null && value !== undefined
+        && (typeof value === "object" || typeof value === "function")) {
+      if (value.__esModule) return value;
+      var ns = { default: value };
+      Object.keys(value).forEach(function (key) {
+        if (key !== "default") ns[key] = value[key];
+      });
+      return ns;
+    }
+    return { default: value };
+  };
+
+  globalThis.__pi_dynamic_import = function (specifier, fromDir) {
+    return host.importModule(String(specifier), String(fromDir));
+  };
+
+  globalThis.__pi_import_rejected = function (message) {
+    return Promise.reject(new Error(message));
+  };
+
+  globalThis.__pi_import_from_module = function (moduleObject, completion) {
+    return Promise.resolve(completion === null ? undefined : completion).then(function () {
+      return __pi_to_namespace(moduleObject.exports);
+    });
+  };
+
+  globalThis.__pi_import_value = function (value) {
+    return Promise.resolve(__pi_to_namespace(value));
+  };
+
   /**
    * Settlement box: the host hands a value (usually a promise) here and then
    * pumps `ProcessTasks()` plus due timers until `done` flips. Promises are the

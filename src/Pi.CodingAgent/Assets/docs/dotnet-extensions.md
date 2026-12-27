@@ -24,8 +24,8 @@ What the host provides:
 
 | Area | Coverage |
 |---|---|
-| Compilation | TypeScript (enums, generics, `satisfies`, decorators), TSX/JSX via `__pi_jsx`, ESM in `node_modules` |
-| Module resolution | relative paths, directory `index.*`, `node_modules` lookup, `package.json` `exports` / `module` / `main`, JSON modules |
+| Compilation | TypeScript (enums, generics, `satisfies`, decorators), TSX/JSX via `__pi_jsx`, ESM in `node_modules`, top-level `await` and dynamic `import()` in `.ts` / `.tsx` / `.js` / `.mjs` / `.jsx` |
+| Module resolution | relative paths, `file:` URLs, directory `index.*`, `node_modules` lookup, `package.json` `exports` / `module` / `main`, JSON modules, for both static `import` / `require` and dynamic `import()` |
 | Node built-ins | `fs`, `path`, `os`, `process`, `timers`, `url`, `crypto`, `util`, `events`, `child_process`, `buffer`, `module`, `zlib`, `readline` |
 | `@earendil-works/pi-ai` | `Type` (TypeBox-shaped schemas), `StringEnum`, `uuidv7`, `Value` |
 | `@earendil-works/pi-coding-agent` | `defineTool`, `getAgentDir`, `withFileMutationQueue`, `keyHint`, `CONFIG_DIR_NAME`, `truncateHead` / `truncateTail` / `formatSize`, `create*Tool(Definition)` |
@@ -45,6 +45,23 @@ Not bridged yet, and how each behaves:
 
 Notes that matter when porting an extension:
 
+- **Top-level `await` and dynamic `import()` are supported by the host module loader.** Modules run in an
+  `async` wrapper, so bundle entries such as `const register = (await import("./chunk.js")).default` load
+  before the default-export factory is read. Dynamic `import()` uses the same resolution rules as static
+  `import` and returns a promise for the module namespace (`.default` plus named exports for ESM and
+  built-ins; `{ default: module.exports }` interop for plain CommonJS). Failed imports reject their
+  promise with the underlying cause (missing file, thrown error, syntax error), so `try { await import(...) } catch`
+  and `.catch(...)` behave as expected and load errors report the real failure rather than a parse/module-loader error.
+- **Module loading limits.** `.cjs` files are executed as plain CommonJS without Babel, so write `require()`
+  there rather than `import()`. Synchronous `require()` of a module that uses top-level `await` from inside
+  an already-running async continuation throws (use `await import()` instead), matching Node's refusal to
+  `require()` async ESM graphs. Top-level and dynamic-import promises are driven by the same host pump as
+  `async` factories, so they can only wait on work the host drives (resolved promises, other modules, timers).
+- **Entry loading is not full Node / SDK parity.** Loading an installed package's entry proves its module
+  graph evaluated and its default export ran; it does not prove every Node.js or `@earendil-works/*` API the
+  package touches later is bridged. Plugins that also rely on unbridged APIs (for example `pi.registerProvider`,
+  `ctx.ui.custom()`, native Node addons, or unshimmed Node modules) fail or degrade as described in the tables
+  above. Check `GetExtensions().Errors` and the registered tool/command counts, not only package installation.
 - **Promises are pumped, not awaited by a loop.** The host settles `async` factories and handlers by
   running Jint's task continuations plus a timer queue it owns. A promise waiting on something the host
   does not drive (a socket, a worker) never settles and is reported as an error rather than hanging.

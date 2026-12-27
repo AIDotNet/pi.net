@@ -10,12 +10,16 @@
 //   modules → CommonJS registry, keyed by resolved path
 //
 // Loading model: the entry file (and everything it imports) is transpiled from
-// TypeScript to CommonJS, wrapped in `function (module, exports, require, ...)`
-// and executed. The module's `exports.default` is the extension factory, exactly
-// as with the upstream jiti loader.
+// TypeScript to CommonJS, with `import()` rewritten to `__pi_dynamic_import` and
+// `import.meta` to a module-scoped parameter. Every module runs inside an
+// `async function (module, exports, require, __filename, __dirname, __pi_import_meta)`
+// wrapper so top-level `await` is legal; the entry module's completion is settled
+// before its `exports.default` is read as the extension factory. Dynamic `import()`
+// never blocks inside a Jint microtask (Jint's job queue cannot pump re-entrantly);
+// it chains promises instead and the outer host entry's pump drives them to settlement.
 //
 // Threading: a Jint engine is single-threaded. Every entry into JavaScript goes
-// through <see cref="Gate"/>; a nested host call (JS → C# → JS) re-enters on the
+// through <see cref="gate"/>; a nested host call (JS → C# → JS) re-enters on the
 // same thread and is allowed, because `lock` is re-entrant.
 
 using System.Diagnostics;
@@ -30,7 +34,7 @@ using Jint.Runtime;
 namespace Pi.CodingAgent.Core.Extensions.Js;
 
 /// <summary>One module in the extension's CommonJS registry.</summary>
-internal sealed class JsModule(string id, string fileName, string directory)
+internal sealed class JsModule(string id, string fileName, string directory, ObjectInstance moduleObject)
 {
     public string Id { get; } = id;
 
@@ -38,7 +42,16 @@ internal sealed class JsModule(string id, string fileName, string directory)
 
     public string Directory { get; } = directory;
 
-    public JsValue? Exports { get; set; }
+    /// <summary>The `{ exports }` object handed to the wrapper; survives cycles and `module.exports = …`.</summary>
+    public ObjectInstance ModuleObject { get; } = moduleObject;
+
+    /// <summary>Promise returned by the async module wrapper, or null for JSON modules.</summary>
+    public JsValue? Completion { get; set; }
+
+    /// <summary>Whether the module body itself contains top-level await (so it can suspend mid-load).</summary>
+    public bool HasTopLevelAwait { get; set; }
+
+    public JsValue Exports { get; set; } = moduleObject.Get("exports");
 }
 
 internal sealed class JsExtensionRuntime : IDisposable
@@ -47,8 +60,14 @@ internal sealed class JsExtensionRuntime : IDisposable
     private readonly Engine engine;
     private readonly string entryPath;
     private readonly Dictionary<string, JsModule> modules = new(StringComparer.Ordinal);
-    private readonly HashSet<string> evaluating = new(StringComparer.Ordinal);
     private readonly JsExtensionHost host;
+
+    /// <summary>Non-zero while <see cref="Await"/> is on the stack pumping tasks/timers.</summary>
+    private int pumpDepth;
+
+    private JsValue importFromModule = JsValue.Undefined;
+    private JsValue importValue = JsValue.Undefined;
+    private JsValue importRejected = JsValue.Undefined;
 
     private JsExtensionRuntime(Engine engine, string entryPath, JsExtensionHost host)
     {
@@ -90,6 +109,7 @@ internal sealed class JsExtensionRuntime : IDisposable
             ["env"] = new Func<string>(host.EnvironmentJson),
             ["platform"] = new Func<string>(host.Platform),
             ["cwd"] = new Func<string>(() => host.Cwd),
+            ["importModule"] = new Func<string, string, JsValue>(ImportModule),
         });
 
         engine.Execute("globalThis.__pi_builtins = new Map();");
@@ -98,7 +118,9 @@ internal sealed class JsExtensionRuntime : IDisposable
         // Node built-ins and the pi-* surface are ordinary modules in the same
         // registry; the shims register themselves while they evaluate.
         engine.Execute(ExtensionRuntimeAssets.ReadText(Path.Combine("shims", "node-builtins.js")), "pi:node-builtins");
-        engine.SetValue("__pi_import_meta", engine.Evaluate("({ url: '' })"));
+        importFromModule = engine.Evaluate("__pi_import_from_module");
+        importValue = engine.Evaluate("__pi_import_value");
+        importRejected = engine.Evaluate("__pi_import_rejected");
     }
 
     /// <summary>The extension factory (`export default`), or null when the module exports none.</summary>
@@ -157,61 +179,71 @@ internal sealed class JsExtensionRuntime : IDisposable
     /// </summary>
     private JsValue Await(JsValue value, string what)
     {
-        if (!value.IsObject() || value.AsObject() is not { } instance || !IsPromise(instance))
+        if (!value.IsPromise() && (!value.IsObject() || value.AsObject() is not { } instance || !IsThenable(instance)))
         {
             return value;
         }
 
-        var box = engine.Evaluate("__pi_track()").AsObject();
-        engine.Call(box.Get("settle"), box, [value]);
-
-        var stopwatch = Stopwatch.StartNew();
-        var idlePasses = 0;
-        while (!box.Get("done").AsBoolean())
+        pumpDepth++;
+        try
         {
-            var before = engine.Evaluate("__pi_pending_timers()").AsNumber();
-            engine.Advanced.ProcessTasks();
-            var fired = engine.Evaluate("__pi_fire_timers()").AsNumber();
+            var box = engine.Evaluate("__pi_track()").AsObject();
+            engine.Call(box.Get("settle"), box, [value]);
 
-            if (box.Get("done").AsBoolean())
+            var stopwatch = Stopwatch.StartNew();
+            var idlePasses = 0;
+            while (!box.Get("done").AsBoolean())
             {
-                break;
+                var before = engine.Evaluate("__pi_pending_timers()").AsNumber();
+                engine.Advanced.ProcessTasks();
+                var fired = engine.Evaluate("__pi_fire_timers()").AsNumber();
+
+                if (box.Get("done").AsBoolean())
+                {
+                    break;
+                }
+
+                if (fired == 0 && before == engine.Evaluate("__pi_pending_timers()").AsNumber())
+                {
+                    idlePasses++;
+                }
+                else
+                {
+                    idlePasses = 0;
+                }
+
+                if (idlePasses > 5000)
+                {
+                    throw new InvalidOperationException(
+                        $"The {what} returned a promise that never settled. The host settles promises "
+                        + "synchronously and cannot wait on external I/O the extension started itself.");
+                }
+
+                if (stopwatch.Elapsed > TimeSpan.FromMinutes(10))
+                {
+                    throw new TimeoutException($"The {what} did not finish within 10 minutes.");
+                }
             }
 
-            if (fired == 0 && before == engine.Evaluate("__pi_pending_timers()").AsNumber())
+            if (!box.Get("ok").AsBoolean())
             {
-                idlePasses++;
-            }
-            else
-            {
-                idlePasses = 0;
+                throw RejectionError(box.Get("value"));
             }
 
-            if (idlePasses > 5000)
-            {
-                throw new InvalidOperationException(
-                    $"The {what} returned a promise that never settled. The host settles promises "
-                    + "synchronously and cannot wait on external I/O the extension started itself.");
-            }
-
-            if (stopwatch.Elapsed > TimeSpan.FromMinutes(10))
-            {
-                throw new TimeoutException($"The {what} did not finish within 10 minutes.");
-            }
+            return box.Get("value");
         }
-
-        if (!box.Get("ok").AsBoolean())
+        finally
         {
-            var error = box.Get("value");
-            throw error.IsObject() && error.AsObject().HasProperty("message")
-                ? new InvalidOperationException(error.AsObject().Get("message").ToString())
-                : new InvalidOperationException(error.ToString());
+            pumpDepth--;
         }
-
-        return box.Get("value");
     }
 
-    private static bool IsPromise(ObjectInstance instance)
+    private static InvalidOperationException RejectionError(JsValue error) =>
+        error.IsObject() && error.AsObject().HasProperty("message")
+            ? new InvalidOperationException(error.AsObject().Get("message").ToString())
+            : new InvalidOperationException(error.ToString());
+
+    private static bool IsThenable(ObjectInstance instance)
     {
         var then = instance.Get("then");
         return !then.IsUndefined() && !then.IsNull();
@@ -265,49 +297,59 @@ internal sealed class JsExtensionRuntime : IDisposable
     private JsValue RequireAsset(string assetRelativePath, string specifier)
     {
         var id = "asset:" + specifier;
-        if (modules.TryGetValue(id, out var cached) && cached.Exports is not null)
+        if (modules.TryGetValue(id, out var cached))
         {
+            EnsureCompleted(cached);
             return cached.Exports;
         }
 
         var path = ExtensionRuntimeAssets.RequirePath(assetRelativePath);
-        var module = new JsModule(id, path, Path.GetDirectoryName(path)!);
+        var moduleObject = engine.Evaluate("({ exports: {} })").AsObject();
+        var module = new JsModule(id, path, Path.GetDirectoryName(path)!, moduleObject);
         modules[id] = module;
-        module.Exports = Evaluate(module, ExtensionRuntimeAssets.ReadText(assetRelativePath), transpile: false);
-        return module.Exports;
+        try
+        {
+            module.Completion = Evaluate(module, ExtensionRuntimeAssets.ReadText(assetRelativePath), transpile: false);
+            EnsureCompleted(module);
+            return module.Exports;
+        }
+        catch
+        {
+            modules.Remove(id);
+            throw;
+        }
     }
 
     private JsValue RequireFile(string absolutePath)
     {
+        var module = StartModule(absolutePath);
+        EnsureCompleted(module);
+        return module.Exports;
+    }
+
+    /// <summary>
+    /// Start (or return the already-started) module without waiting for top-level await.
+    /// The module enters the registry before its body runs, so a circular `require()`
+    /// gets the live, partially filled `exports` object instead of re-executing the module.
+    /// </summary>
+    private JsModule StartModule(string absolutePath)
+    {
         var id = "file:" + absolutePath;
-        if (modules.TryGetValue(id, out var cached) && cached.Exports is not null)
+        if (modules.TryGetValue(id, out var cached))
         {
-            return cached.Exports;
+            return cached;
         }
 
-        if (!evaluating.Add(id))
-        {
-            // A cycle: Node hands back the partially filled exports object.
-            if (modules.TryGetValue(id, out var partial) && partial.Exports is not null)
-            {
-                return partial.Exports;
-            }
-
-            throw new InvalidOperationException($"Circular import while loading '{absolutePath}'.");
-        }
-
+        var moduleObject = engine.Evaluate("({ exports: {} })").AsObject();
+        var module = new JsModule(id, absolutePath, Path.GetDirectoryName(absolutePath)!, moduleObject);
+        modules[id] = module;
         try
         {
-            var module = new JsModule(id, absolutePath, Path.GetDirectoryName(absolutePath)!)
-            {
-                Exports = engine.Evaluate("({})"),
-            };
-            modules[id] = module;
-
             if (absolutePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
             {
-                module.Exports = ParseJsonModule(File.ReadAllText(absolutePath));
-                return module.Exports;
+                moduleObject.Set("exports", ParseJsonModule(File.ReadAllText(absolutePath)));
+                module.Exports = moduleObject.Get("exports");
+                return module;
             }
 
             var source = File.ReadAllText(absolutePath);
@@ -315,26 +357,114 @@ internal sealed class JsExtensionRuntime : IDisposable
             // `sourceType: unambiguous`, so TypeScript, ESM inside node_modules and plain
             // CommonJS all take the same path.
             var transpile = !absolutePath.EndsWith(".cjs", StringComparison.OrdinalIgnoreCase);
-            module.Exports = Evaluate(module, source, transpile);
-            return module.Exports;
+            module.Completion = Evaluate(module, source, transpile);
+            module.Exports = moduleObject.Get("exports");
+            return module;
         }
-        finally
+        catch
         {
-            evaluating.Remove(id);
+            // Never cache a module that failed to load: a later import/require would
+            // otherwise silently receive the initial empty `exports` object.
+            modules.Remove(id);
+            throw;
         }
     }
 
+    /// <summary>
+    /// Settle a top-level-await module's completion on the current synchronous stack.
+    /// Modules without top-level await already finished their body during `Evaluate`.
+    /// Waiting is only safe when not already inside a pumped job (`pumpDepth == 0`): Jint's
+    /// job queue refuses re-entrant draining, so nested waits would spin without running microtasks.
+    /// </summary>
+    private void EnsureCompleted(JsModule module)
+    {
+        if (!module.HasTopLevelAwait || module.Completion is null)
+        {
+            return;
+        }
+
+        if (pumpDepth > 0)
+        {
+            throw new InvalidOperationException(
+                $"Module '{module.FileName}' uses top-level await and cannot be loaded through a synchronous "
+                + "require() from inside an asynchronous continuation. Use await import(...) instead.");
+        }
+
+        try
+        {
+            Await(module.Completion, $"module '{module.FileName}'");
+        }
+        catch
+        {
+            modules.Remove(module.Id);
+            throw;
+        }
+
+        module.Exports = module.ModuleObject.Get("exports");
+    }
+
+    /// <summary>
+    /// Backing implementation of `__pi_dynamic_import(specifier, fromDir)`. Always
+    /// returns a promise for the module namespace and never blocks on microtasks, so
+    /// it is safe to call from module top-level code, tool handlers or timer callbacks.
+    /// Errors are returned as JS promise rejections (never raw CLR exceptions, which
+    /// Jint's JS `try/catch` does not intercept).
+    /// </summary>
+    internal JsValue ImportModule(string specifier, string fromDirectory)
+    {
+        try
+        {
+            lock (gate)
+            {
+                var builtin = ResolveBuiltin(specifier);
+                if (builtin is not null)
+                {
+                    var exports = engine.Evaluate($"__pi_builtins.get({JsonSerializer.Serialize(builtin)})");
+                    return engine.Call(importValue, JsValue.Undefined, [exports]);
+                }
+
+                var asset = ResolveAsset(specifier);
+                if (asset is not null)
+                {
+                    return engine.Call(importValue, JsValue.Undefined, [RequireAsset(asset, specifier)]);
+                }
+
+                var module = StartModule(ResolveFile(specifier, fromDirectory));
+                return engine.Call(
+                    importFromModule,
+                    JsValue.Undefined,
+                    [module.ModuleObject, module.Completion ?? JsValue.Undefined]);
+            }
+        }
+        catch (Exception error)
+        {
+            lock (gate)
+            {
+                return engine.Call(importRejected, JsValue.Undefined, [error.Message]);
+            }
+        }
+    }
+
+    /// <summary>Evaluate one module inside an async wrapper and return its completion promise.</summary>
     private JsValue Evaluate(JsModule module, string source, bool transpile)
     {
-        var code = transpile ? TypeScriptTranspiler.Transpile(source, module.FileName) : source;
+        string code;
+        if (transpile)
+        {
+            (code, module.HasTopLevelAwait) = TypeScriptTranspiler.Transpile(source, module.FileName);
+        }
+        else
+        {
+            code = source;
+        }
 
-        // `import.meta` is global state in this host: it is set to the module being
-        // evaluated, which is correct for top-level code (the only place upstream
-        // extensions read it).
-        engine.SetValue("__pi_import_meta", engine.Evaluate($"({{\"url\": {JsonSerializer.Serialize("file://" + module.FileName.Replace('\\', '/'))}}})"));
+        // `__pi_import_meta` is passed as a wrapper parameter rather than global state,
+        // so it stays bound to this module even across top-level await or later dynamic imports.
+        var importMeta = engine.Evaluate(
+            $"({{\"url\": {JsonSerializer.Serialize("file://" + module.FileName.Replace('\\', '/'))}}})");
 
-        var wrapped = new StringBuilder(code.Length + 128)
-            .Append("(function (module, exports, require, __filename, __dirname) {\n")
+        var wrapped = new StringBuilder(code.Length + 160)
+            .Append("(async function (module, exports, require, __filename, __dirname, __pi_import_meta) {\n")
             .Append(code)
             .Append("\n})")
             .ToString();
@@ -350,7 +480,7 @@ internal sealed class JsExtensionRuntime : IDisposable
                 $"Failed to parse '{module.FileName}': {error.Message}", error);
         }
 
-        var moduleObject = engine.Evaluate("({ exports: {} })").AsObject();
+        var moduleObject = module.ModuleObject;
         var requireFunction = new Jint.Runtime.Interop.ClrFunction(engine, "require", (_, arguments) =>
         {
             var specifier = arguments.Length > 0 ? arguments[0].AsString() : throw new ArgumentException("require() needs a specifier");
@@ -361,15 +491,17 @@ internal sealed class JsExtensionRuntime : IDisposable
         // module-scoped require directly.
         engine.SetValue("__pi_require", requireFunction);
 
+        JsValue completion;
         try
         {
-            engine.Call(factory, JsValue.Undefined,
+            completion = engine.Call(factory, JsValue.Undefined,
             [
                 moduleObject,
                 moduleObject.Get("exports"),
                 requireFunction,
                 JsValue.FromObject(engine, module.FileName),
                 JsValue.FromObject(engine, module.Directory),
+                importMeta,
             ]);
         }
         catch (JavaScriptException error)
@@ -379,7 +511,8 @@ internal sealed class JsExtensionRuntime : IDisposable
         }
 
         // `module.exports = …` replaces the object the wrapper received.
-        return moduleObject.Get("exports");
+        module.Exports = moduleObject.Get("exports");
+        return completion;
     }
 
     private JsValue ParseJsonModule(string text)
