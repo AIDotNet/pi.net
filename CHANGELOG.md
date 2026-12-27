@@ -3,6 +3,17 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [1.12.1] - 2026-12-27
+
+`pi.net` 补丁版本：上游基线仍为 `pi` v1.12.0（`145f6b3a1`），修复 issue #9（JS 扩展入口顶层 `await` 与动态 `import()` 加载失败），
+包版本由 `1.12.0` 升至 `1.12.1`。
+
+- **JS 扩展模块加载**（[#9](https://github.com/AIDotNet/pi.net/issues/9)）：Babel 转译通过 AST 插件将 `import()` 改写为宿主 `__pi_dynamic_import`、将 `import.meta` 绑定为模块级参数，模块包装器改为 `async function`，支持入口/模块顶层 `await`（含 `(await import("./chunk.js")).default` 分包入口）及工厂、工具、命令与微任务回调内的动态 `import()`。动态导入失败以 Promise reject 返回真实原因（可被 JS `try/catch` 捕获），失败模块不再残留空导出缓存。
+- **边界与文档**：更新 `Assets/docs/dotnet-extensions.md` 与 `docs/plugin-integration.md`，明确模块加载范围（`.cjs` 按纯 CommonJS 执行，请用 `require`）与「入口可加载 ≠ 全部 Node/Pi API 已桥接」（如 `pi-subagents` 入口分包可加载后，其余运行时仍受宿主桥接覆盖约束）。
+- **Native AOT 下 JS 扩展加载**：`__piHost` 改以普通 JS 对象 + Jint 原生 `ClrFunction` 暴露，取代原先依赖 `IDictionary<string, object>.TryGetValue` 反射读取的 CLR `Dictionary`（AOT 下原实现让所有 JS 扩展报 `no code was generated` 加载失败）。Native AOT 原生二进制现已实测能加载 JS 扩展（含 issue #9 顶层 `await import()` 分包入口与机器上全局 `.ts` 扩展）。
+- **回归测试**：`JsExtensionTests` 新增 8 个用例（含 issue #9 `.pi/settings.json` + `packages` + `DefaultResourceLoader` 最小复现、嵌套/多跳 TLA、微任务内 `import()`、静态导入 TLA 依赖、失败错误透传）。
+- **verified**：`dotnet build Pi.slnx -c Release`（net8/9/10/11 全 TFM）0 警告 0 错误；`scripts/gate-tests.sh Release` 在 net10.0 与 net8.0 上 11 个门禁工程全绿；`dotnet pack` 产出 13 个 `1.12.1` 包；Native AOT（net10.0 win-x64）publish + `verify-aot.py` 52/52 对拍通过、原生 AOT 下顶层 `await import()` 复现插件实测加载并注册命令成功；版本三处为 `1.12.1`（CLI `--version` 实测一致）。
+
 ## [1.12.0] - 2026-12-26
 
 跟随上游 `pi` v1.12.0（`145f6b3a1`，2026-12-25）的 published 变更逐条迁移；

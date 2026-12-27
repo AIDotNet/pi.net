@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.12.1] - 2026-12-27
+
+Patch release of `pi.net` on the upstream `pi` v1.12.0 baseline (`145f6b3a1`).
+
+- **JavaScript extension loading (issue #9)**: extension top-level `await` and relative dynamic `import()` (such as `const register = (await import("./chunk.js")).default` entries, including conditional and multi-hop selections) now load through `DefaultResourceLoader`, as does dynamic `import()` inside factories, tools, commands and microtask continuations.
+- **Error reporting and module state**: failed `import()` rejects with a catchable JavaScript `Error` carrying the underlying cause instead of `Unexpected token 'import'` or `Module loading has been disabled`; failed modules are no longer cached with empty exports; `import.meta` stays bound per module across `await` and dynamic imports without rewriting string literals.
+- **Native AOT**: `__piHost` is now exposed as a plain JS object with native `ClrFunction` callbacks instead of a CLR `Dictionary<string, object?>`, fixing a pre-existing failure where Jint's reflective `IDictionary.TryGetValue` lookup failed under AOT with `no code was generated` and rejected every JS extension. Native AOT builds now load JS extensions (including top-level `await import()` entries) for real.
+- **Scope**: `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` are transpiled; `.cjs` runs as plain CommonJS (`require`). Loading an entry proves its module graph ran, not that every Node.js / Pi API it touches later is bridged — see `dotnet-extensions.md`.
+
 ## [1.12.0] - 2026-12-26
 
 Aligned with upstream `pi` v1.12.0 (`145f6b3a1`). See repository-root `CHANGELOG.md` and `docs/v1.12.0-disposition.md`.
