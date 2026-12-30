@@ -213,19 +213,64 @@ builtins.set("node:timers/promises", {
 
 // ----------------------------------------------------------------------- url
 
+function urlTypeError(message, code) {
+  var error = new TypeError(message);
+  if (code) error.code = code;
+  return error;
+}
+
+function rejectEncodedSeparator(pathname, backslashToo) {
+  var pattern = backslashToo ? /%2f|%5c/i : /%2f/i;
+  if (pattern.test(pathname)) {
+    throw urlTypeError("File URL path must not include encoded \\ or / characters", "ERR_INVALID_FILE_URL_PATH");
+  }
+}
+
+function fileURLToPath(value) {
+  var url = value !== null && typeof value === "object" && value.href !== undefined
+    ? new globalThis.URL(String(value.href))
+    : new globalThis.URL(String(value));
+  if (url.protocol !== "file:") {
+    throw urlTypeError("The URL must be of scheme file", "ERR_INVALID_URL_SCHEME");
+  }
+
+  var windows = globalThis.process && globalThis.process.platform === "win32";
+  if (windows) {
+    rejectEncodedSeparator(url.pathname, true);
+    var decoded = decodeURIComponent(url.pathname.replace(/\//g, "\\"));
+    if (url.hostname.length > 0) return "\\\\" + url.hostname + decoded;
+    if (!/^\\[A-Za-z]:\\/.test(decoded)) {
+      throw urlTypeError("File URL path must be absolute", "ERR_INVALID_FILE_URL_PATH");
+    }
+    return decoded.slice(1);
+  }
+
+  if (url.hostname.length > 0) {
+    var platform = (globalThis.process && globalThis.process.platform) || "posix";
+    throw urlTypeError('File URL host must be "localhost" or empty on ' + platform, "ERR_INVALID_FILE_URL_HOST");
+  }
+  rejectEncodedSeparator(url.pathname, false);
+  return decodeURIComponent(url.pathname);
+}
+
+function pathToFileURL(value) {
+  var absolute = String(call("path.resolve", { args: [String(value)] })).replace(/\\/g, "/");
+  if (absolute.charAt(0) !== "/") absolute = "/" + absolute;
+  // Encode each segment (including a literal `%` as `%25` and `#` / `?` as `%23` / `%3F`).
+  var encodedPath = absolute.split("/").map(function (segment) {
+    return encodeURIComponent(segment)
+      .replace(/%24/g, "$").replace(/%26/g, "&").replace(/%2B/gi, "+")
+      .replace(/%2C/gi, ",").replace(/%3A/gi, ":").replace(/%3B/gi, ";")
+      .replace(/%3D/gi, "=").replace(/%40/gi, "@");
+  }).join("/");
+  return new globalThis.URL("file://" + encodedPath);
+}
+
 builtins.set("node:url", {
   URL: globalThis.URL,
   URLSearchParams: globalThis.URLSearchParams,
-  fileURLToPath: function (value) {
-    var text = String(value);
-    if (text.indexOf("file://") === 0) text = text.slice(7);
-    return decodeURIComponent(text);
-  },
-  pathToFileURL: function (value) {
-    var text = String(value).replace(/\\/g, "/");
-    if (text.charAt(0) !== "/") text = "/" + text;
-    return { href: "file://" + encodeURI(text), toString: function () { return "file://" + encodeURI(text); } };
-  },
+  fileURLToPath: fileURLToPath,
+  pathToFileURL: pathToFileURL,
 });
 
 // -------------------------------------------------------------------- crypto

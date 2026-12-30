@@ -475,8 +475,11 @@ internal sealed class JsExtensionRuntime : IDisposable
 
         // `__pi_import_meta` is passed as a wrapper parameter rather than global state,
         // so it stays bound to this module even across top-level await or later dynamic imports.
+        // AbsoluteUri produces a WHATWG file: URL (file:///C:/... on Windows, percent-encoded
+        // segments) that new URL(rel, import.meta.url) and fileURLToPath both accept.
+        var moduleFileUrl = new Uri(Path.GetFullPath(module.FileName)).AbsoluteUri;
         var importMeta = engine.Evaluate(
-            $"({{\"url\": {JsonSerializer.Serialize("file://" + module.FileName.Replace('\\', '/'))}}})");
+            $"({{\"url\": {JsonSerializer.Serialize(moduleFileUrl)}}})");
 
         var wrapped = new StringBuilder(code.Length + 160)
             .Append("(async function (module, exports, require, __filename, __dirname, __pi_import_meta) {\n")

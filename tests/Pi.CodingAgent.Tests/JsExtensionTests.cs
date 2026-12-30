@@ -483,6 +483,190 @@ public sealed class JsExtensionTests
         Assert.True(extension.Flags.ContainsKey("tla-dep-42"));
     }
 
+    [Fact]
+    public async Task FileRelativeUrl_LoadsPackageThroughDefaultResourceLoader()
+    {
+        // Issue #10: bundle entry resolves ../src/shared/package-version.js via
+        // fileURLToPath(new URL(rel, import.meta.url).href), and also uses a string file: base.
+        var cwd = NewTempDir();
+        var agentDir = NewTempDir();
+        var pkgDir = Path.Combine(cwd, "pkg");
+        Directory.CreateDirectory(Path.Combine(pkgDir, "bundle"));
+        Directory.CreateDirectory(Path.Combine(pkgDir, "src", "shared"));
+        await File.WriteAllTextAsync(Path.Combine(pkgDir, "package.json"),
+            """{"name":"local-url-repro","version":"1.0.0","type":"module","pi":{"extensions":["./bundle/index.js"]}}""");
+        await File.WriteAllTextAsync(Path.Combine(pkgDir, "src", "shared", "package-version.js"), """
+            export const PACKAGE_VERSION = "0.91.0";
+            """);
+        await File.WriteAllTextAsync(Path.Combine(pkgDir, "bundle", "index.js"), """
+            import { readFileSync } from "node:fs";
+            import { fileURLToPath } from "node:url";
+
+            const fromStringBase = new URL("../src/shared/package-version.js", "file:///demo/bundle/index.js").href;
+            if (fromStringBase !== "file:///demo/src/shared/package-version.js") {
+              throw new Error("string base mismatch: " + fromStringBase);
+            }
+
+            const versionModuleUrl = new URL("../src/shared/package-version.js", import.meta.url);
+            const versionPath = fileURLToPath(versionModuleUrl.href);
+            const source = readFileSync(versionPath, "utf8");
+            if (!source.includes("0.91.0")) throw new Error("unexpected version source: " + source);
+
+            const loaded = await import(versionModuleUrl.href);
+            export default function extension(pi) {
+              pi.registerTool({
+                name: "version-tool",
+                description: "registered after resolving file: URL relative to import.meta.url",
+                parameters: { type: "object", properties: {} },
+                execute: async () => ({
+                  content: [{ type: "text", text: loaded.PACKAGE_VERSION + "|" + versionModuleUrl.pathname.endsWith("src/shared/package-version.js") }],
+                }),
+              });
+            }
+            """);
+        Directory.CreateDirectory(Path.Combine(cwd, Config.ConfigDirName));
+        await File.WriteAllTextAsync(
+            Path.Combine(cwd, Config.ConfigDirName, "settings.json"),
+            "{\"packages\":[" + JsonString(pkgDir) + "]}");
+
+        var settings = SettingsManager.Create(cwd, agentDir, new SettingsManagerCreateOptions { ProjectTrusted = true });
+        var loader = new DefaultResourceLoader(
+            cwd,
+            agentDir,
+            settings,
+            noSkills: true,
+            noPromptTemplates: true,
+            noThemes: true,
+            noContextFiles: true);
+
+        await loader.ReloadAsync(null, CancellationToken.None);
+
+        var result = loader.GetExtensions();
+        Assert.True(result.Errors.Count == 0, string.Join(Environment.NewLine, result.Errors.Select(e => e.Error)));
+        var extension = Assert.Single(result.Extensions);
+        Assert.Contains("version-tool", extension.Tools.Keys);
+
+        var toolResult = await extension.Tools["version-tool"].Definition.Execute(
+            "call-1", new Dictionary<string, object?>(), CancellationToken.None, null, null);
+        var text = Assert.IsType<TextContent>(Assert.Single(toolResult.Content)).Text;
+        Assert.Equal("0.91.0|true", text);
+    }
+
+    [Fact]
+    public async Task UrlShim_ResolvesRelativeFormsAndFilePathsConsistently()
+    {
+        var directory = NewTempDir();
+        var extensionPath = Path.Combine(directory, "url-probe.mjs");
+        await File.WriteAllTextAsync(extensionPath, """
+            import { fileURLToPath, pathToFileURL } from "node:url";
+            import { readFileSync } from "node:fs";
+
+            export default function extension(pi) {
+                function expectEqual(actual, expected, label) {
+                  if (actual !== expected) throw new Error(label + ": expected " + expected + ", got " + actual);
+                }
+
+                expectEqual(
+                  new URL("../src/shared/package-version.js", "file:///demo/bundle/index.js").href,
+                  "file:///demo/src/shared/package-version.js",
+                  "issue minimal repro");
+                expectEqual(
+                  new URL("./sibling.js", "file:///demo/bundle/index.js?old=1#frag").href,
+                  "file:///demo/bundle/sibling.js",
+                  "relative with query/hash base");
+                expectEqual(
+                  new URL("/root.js", "file:///demo/bundle/index.js").href,
+                  "file:///root.js",
+                  "root-relative");
+                expectEqual(
+                  new URL("", "file:///demo/bundle/index.js?x=1#h").href,
+                  "file:///demo/bundle/index.js?x=1",
+                  "empty ref inherits query");
+                expectEqual(
+                  new URL("?y=2", "file:///demo/bundle/index.js?x=1#h").href,
+                  "file:///demo/bundle/index.js?y=2",
+                  "query ref drops hash");
+                expectEqual(
+                  new URL("#z", "file:///demo/bundle/index.js?x=1#h").href,
+                  "file:///demo/bundle/index.js?x=1#z",
+                  "hash ref keeps query");
+                expectEqual(
+                  new URL("..", "file:///demo/bundle/index.js").href,
+                  "file:///demo/",
+                  "double dot trailing slash");
+                expectEqual(
+                  new URL("a b.js", "file:///demo/").href,
+                  "file:///demo/a%20b.js",
+                  "space percent-encoding");
+                expectEqual(
+                  new URL("sibling.js", new URL("file:///demo/bundle/index.js")).href,
+                  "file:///demo/bundle/sibling.js",
+                  "URL instance as base");
+                expectEqual(
+                  new URL("../../x.js", "file:///C:/demo/index.js").href,
+                  "file:///C:/x.js",
+                  "windows drive root clamp");
+                expectEqual(
+                  new URL("file://C:/demo/a.js").href,
+                  "file:///C:/demo/a.js",
+                  "drive letter after authority slashes");
+                expectEqual(
+                  new URL("file://LOCALHOST/demo/a.js").href,
+                  "file:///demo/a.js",
+                  "localhost folds to empty host");
+                expectEqual(new URL("file:///demo/a.js").origin, "null", "file origin");
+
+                const web = new URL("https://user:pass@EXAMPLE.com:8080/a/../b?x=1&y=2#top");
+                expectEqual(web.protocol, "https:", "protocol");
+                expectEqual(web.username, "user", "username");
+                expectEqual(web.password, "pass", "password");
+                expectEqual(web.host, "example.com:8080", "host");
+                expectEqual(web.hostname, "example.com", "hostname");
+                expectEqual(web.port, "8080", "port");
+                expectEqual(web.pathname, "/b", "pathname");
+                expectEqual(web.search, "?x=1&y=2", "search");
+                expectEqual(web.hash, "#top", "hash");
+                expectEqual(web.origin, "https://example.com:8080", "web origin");
+                expectEqual(web.searchParams.get("y"), "2", "searchParams.get");
+                expectEqual(String(web), web.href, "String(url)");
+                expectEqual(web.toString(), web.href, "toString");
+                expectEqual(web.toJSON(), web.href, "toJSON");
+                if (typeof web.href !== "string" || !(web instanceof URL)) throw new Error("href must be a string property and instanceof URL");
+
+                expectEqual(new URL("data:text/plain,hi").pathname, "text/plain,hi", "opaque pathname");
+
+                const importMetaPath = fileURLToPath(import.meta.url);
+                expectEqual(importMetaPath, __filename, "fileURLToPath(import.meta.url) matches __filename");
+                expectEqual(new URL("./url-probe.mjs", import.meta.url).href, import.meta.url, "self URL round-trip");
+
+            const samplePath = process.platform === "win32" ? "C:\\dir with space\\file#1.txt" : "/tmp/dir with space/file#1.txt";
+            expectEqual(fileURLToPath(pathToFileURL(samplePath)), samplePath, "pathToFileURL round-trip");
+
+                // Invalid URLs and bases must throw JS TypeError that extension code can catch.
+                const mustThrow = [
+                  () => new URL("../no-base.js"),
+                  () => new URL("https://example.com/", "not a url"),
+                  () => new URL("http://[::1"),
+                  () => fileURLToPath("https://example.com/x"),
+                ];
+                for (const fn of mustThrow) {
+                  let caught = false;
+                  try { fn(); } catch (error) { caught = error instanceof TypeError; }
+                  if (!caught) throw new Error("expected TypeError from invalid URL/base");
+                }
+              pi.registerCommand("url-probe", { handler: async () => {} });
+            }
+            """);
+
+        var factory = await JsExtensionModuleLoader.Instance.LoadAsync(extensionPath);
+        Assert.NotNull(factory);
+        var extension = await ExtensionLoader.LoadExtensionFromFactory(
+            factory!, directory, EventBusController.CreateEventBus(), ExtensionLoader.CreateExtensionRuntime());
+
+        Assert.True(extension.Commands.ContainsKey("url-probe"));
+        await extension.Commands["url-probe"].Handler(string.Empty, null!);
+    }
+
     private static string JsonString(string value) => System.Text.Json.JsonSerializer.Serialize(value);
 
     private static string NewTempDir()

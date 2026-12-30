@@ -26,7 +26,8 @@ What the host provides:
 |---|---|
 | Compilation | TypeScript (enums, generics, `satisfies`, decorators), TSX/JSX via `__pi_jsx`, ESM in `node_modules`, top-level `await` and dynamic `import()` in `.ts` / `.tsx` / `.js` / `.mjs` / `.jsx` |
 | Module resolution | relative paths, `file:` URLs, directory `index.*`, `node_modules` lookup, `package.json` `exports` / `module` / `main`, JSON modules, for both static `import` / `require` and dynamic `import()` |
-| Node built-ins | `fs`, `path`, `os`, `process`, `timers`, `url`, `crypto`, `util`, `events`, `child_process`, `buffer`, `module`, `zlib`, `readline` |
+| Node built-ins | `fs`, `path`, `os`, `process`, `timers`, `url`, `crypto`, `util`, `events`, `child_process`, `buffer`, `module`, `zlib`, `readline` (other `node:*` modules such as `node:perf_hooks` are not bridged) |
+| `URL` / `node:url` | Global `URL` and `URLSearchParams`; `new URL(input, base)` with string or `URL` bases, relative `file:` resolution against `import.meta.url`, string `href` property (`toString()` / `toJSON()` / settable `href`); `fileURLToPath` (strings and `URL` instances, host-platform rules) and `pathToFileURL` |
 | `@earendil-works/pi-ai` | `Type` (TypeBox-shaped schemas), `StringEnum`, `uuidv7`, `Value` |
 | `@earendil-works/pi-coding-agent` | `defineTool`, `getAgentDir`, `withFileMutationQueue`, `keyHint`, `CONFIG_DIR_NAME`, `truncateHead` / `truncateTail` / `formatSize`, `create*Tool(Definition)` |
 | `@earendil-works/pi-tui` | `Text`, `Box`, `Container`, `Spacer`, `SettingsList`, `matchesKey`, `Key`, `visibleWidth`, `truncateToWidth` |
@@ -57,6 +58,13 @@ Notes that matter when porting an extension:
   an already-running async continuation throws (use `await import()` instead), matching Node's refusal to
   `require()` async ESM graphs. Top-level and dynamic-import promises are driven by the same host pump as
   `async` factories, so they can only wait on work the host drives (resolved promises, other modules, timers).
+- **Relative `file:` URLs resolve against both string bases and `import.meta.url`.** `import.meta.url` is a
+  well-formed `file:` URL (for example `file:///C:/...` on Windows, with percent-encoded path segments), so
+  `fileURLToPath(new URL("../src/shared/package-version.js", import.meta.url).href)` resolves relative to the
+  importing module's directory on Windows, macOS and Linux. Invalid inputs or invalid bases throw a JavaScript
+  `TypeError` that extension `try/catch` can handle. `URL` implements the WHATWG subset for hierarchical and
+  opaque URLs, dot-segment folding, Windows drive letters and `localhost` folding; IDNA punycode conversion and
+  full IPv4/IPv6 canonicalization are not modelled.
 - **Entry loading is not full Node / SDK parity.** Loading an installed package's entry proves its module
   graph evaluated and its default export ran; it does not prove every Node.js or `@earendil-works/*` API the
   package touches later is bridged. Plugins that also rely on unbridged APIs (for example `pi.registerProvider`,

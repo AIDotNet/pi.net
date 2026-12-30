@@ -410,70 +410,611 @@
   };
 
   // ---------------------------------------------------------------- url
+  //
+  // WHATWG-style URL subset: special schemes (http/https/ws/wss/ftp/file) and
+  // non-special schemes, authority/userinfo/port/default-port handling, opaque
+  // paths, relative resolution (dot segments, query-only, hash-only, empty ref,
+  // `//authority` and `/path` references), `file:` drive letters and `localhost`
+  // folding. IDNA punycode and full IPv4/IPv6 canonicalization are not modelled.
+  // Pure JS so instances and thrown TypeErrors are native to Jint in both JIT and
+  // Native AOT (no reflective CLR bridging).
 
-  function URLSearchParamsShim(init) {
-    var pairs = [];
-    if (typeof init === "string" && init.length > 0) {
-      init.replace(/^\?/, "").split("&").forEach(function (part) {
-        if (part === "") return;
-        var index = part.indexOf("=");
-        var key = index < 0 ? part : part.slice(0, index);
-        var value = index < 0 ? "" : part.slice(index + 1);
-        pairs.push([decodeURIComponent(key), decodeURIComponent(value)]);
-      });
-    } else if (init && typeof init === "object") {
-      Object.keys(init).forEach(function (key) { pairs.push([key, String(init[key])]); });
+  function encodePiece(text) {
+    try {
+      return encodeURIComponent(text);
+    } catch (_) {
+      return encodeURIComponent(String(text).replace(/[\uD800-\uDFFF]/g, "\uFFFD"));
     }
-    this.pairs = pairs;
   }
+
+  // Percent-encode per WHATWG encode sets: `%` itself is never encoded, so
+  // existing `%XX` escapes survive without being double-encoded.
+  function percentEncode(text, extraSet, c0Only) {
+    var out = "";
+    for (var i = 0; i < text.length; i++) {
+      var code = text.charCodeAt(i);
+      var ch = text.charAt(i);
+      if (c0Only) {
+        if (code > 0x1F && code <= 0x7E) { out += ch; continue; }
+      } else if (code > 0x20 && code < 0x7F && extraSet.indexOf(ch) < 0) {
+        out += ch;
+        continue;
+      }
+      if (code >= 0xD800 && code <= 0xDBFF && i + 1 < text.length) {
+        var low = text.charCodeAt(i + 1);
+        if (low >= 0xDC00 && low <= 0xDFFF) { ch += text.charAt(++i); }
+      }
+      out += encodePiece(ch);
+    }
+    return out;
+  }
+
+  function decodeLenient(text) {
+    try {
+      return decodeURIComponent(text);
+    } catch (_) {
+      return text;
+    }
+  }
+
+  function cleanUrlText(text) {
+    return String(text)
+      .replace(/^[\x00-\x20]+/, "")
+      .replace(/[\x00-\x20]+$/, "")
+      .replace(/[\t\n\r]/g, "");
+  }
+
+  var DEFAULT_PORTS = { "ftp:": "21", "http:": "80", "https:": "443", "ws:": "80", "wss:": "443" };
+
+  function isSpecialProtocol(protocol) {
+    return protocol === "file:" || Object.prototype.hasOwnProperty.call(DEFAULT_PORTS, protocol);
+  }
+
+  function isDriveLetter(text) {
+    return text.length === 2 && /^[A-Za-z][:|]$/.test(text);
+  }
+
+  function isSingleDot(text) {
+    return text === "." || /^%2e$/i.test(text);
+  }
+
+  function isDoubleDot(text) {
+    return text === ".." || /^(?:\.%2e|%2e\.|%2e%2e)$/i.test(text);
+  }
+
+  function invalidUrl(text) {
+    throw new TypeError("Invalid URL: " + text);
+  }
+
+  // Fold `/`-separated path with WHATWG `.` / `..` (and `%2e` spellings) rules.
+  function foldUrlPath(rawPath, leadingSlash, isFile) {
+    if (rawPath === "" && !isFile) return leadingSlash ? "/" : "";
+    var parts = rawPath.split("/");
+    var start = rawPath.charAt(0) === "/" ? 1 : 0;
+    var segments = [];
+    for (var i = start; i < parts.length; i++) {
+      var segment = parts[i];
+      var atEnd = i === parts.length - 1;
+      if (isDoubleDot(segment)) {
+        if (segments.length > 0 && !(isFile && segments.length === 1 && isDriveLetter(segments[0]))) {
+          segments.pop();
+        }
+        if (atEnd) segments.push("");
+      } else if (isSingleDot(segment)) {
+        if (atEnd) segments.push("");
+      } else {
+        if (isFile && segments.length === 0 && isDriveLetter(segment)) {
+          segment = segment.charAt(0) + ":";
+        }
+        segments.push(segment);
+      }
+    }
+    var body = segments.map(function (s) { return percentEncode(s, " \"#<>?`{}", false); }).join("/");
+    if (leadingSlash || isFile) return "/" + body;
+    return body;
+  }
+
+  // Split query / fragment off a path tail. `query` and `hash` are stored without
+  // their leading `?` / `#`, and `null` means absent (so `?` vs no `?` round-trips).
+  function splitQueryHash(tail, special) {
+    var hash = null;
+    var query = null;
+    var hashIndex = tail.indexOf("#");
+    var beforeHash = tail;
+    if (hashIndex >= 0) {
+      hash = percentEncode(tail.slice(hashIndex + 1), " \"<>`", false);
+      beforeHash = tail.slice(0, hashIndex);
+    }
+    var queryIndex = beforeHash.indexOf("?");
+    if (queryIndex >= 0) {
+      query = percentEncode(beforeHash.slice(queryIndex + 1), special ? " \"#<>'" : " \"#<>", false);
+      beforeHash = beforeHash.slice(0, queryIndex);
+    }
+    return { path: beforeHash, query: query, hash: hash };
+  }
+
+  function parseAuthority(authorityText, protocol, special, isFile) {
+    var username = "";
+    var password = "";
+    var hostport = authorityText;
+    var at = authorityText.lastIndexOf("@");
+    if (at >= 0) {
+      if (isFile) invalidUrl(authorityText);
+      var userinfo = authorityText.slice(0, at);
+      hostport = authorityText.slice(at + 1);
+      var colonInUser = userinfo.indexOf(":");
+      if (colonInUser < 0) {
+        username = percentEncode(userinfo, " \"#<>?`{}/;=@[\\]^|", false);
+      } else {
+        username = percentEncode(userinfo.slice(0, colonInUser), " \"#<>?`{}/;=@[\\]^|", false);
+        password = percentEncode(userinfo.slice(colonInUser + 1), " \"#<>?`{}/;=@[\\]^|", false);
+      }
+    }
+
+    var hostname = "";
+    var portText = "";
+    if (hostport.charAt(0) === "[") {
+      var close = hostport.indexOf("]");
+      if (close < 0) invalidUrl(authorityText);
+      var inner = hostport.slice(1, close);
+      if (!/^[0-9A-Fa-f:.]+$/.test(inner) || inner.indexOf(":") < 0) invalidUrl(authorityText);
+      var after = hostport.slice(close + 1);
+      if (after !== "" && after.charAt(0) !== ":") invalidUrl(authorityText);
+      hostname = "[" + inner.toLowerCase() + "]";
+      portText = after === "" ? "" : after.slice(1);
+      if (isFile && portText !== "") invalidUrl(authorityText);
+    } else {
+      var colon = hostport.lastIndexOf(":");
+      if (colon >= 0) {
+        if (isFile) invalidUrl(authorityText);
+        portText = hostport.slice(colon + 1);
+        hostport = hostport.slice(0, colon);
+      }
+      hostname = special ? decodeLenient(hostport).toLowerCase() : hostport;
+      var forbidden = special ? /[\x00-\x20\x7F#%/:<>?@[\]\\^|]/ : /[\x00-\x20#/:<>?@[\]\\^|]/;
+      if (forbidden.test(hostname)) invalidUrl(authorityText);
+      if (isFile && hostname === "localhost") hostname = "";
+    }
+
+    if (special && !isFile && hostname.length === 0) invalidUrl(authorityText);
+
+    var port = "";
+    if (portText !== "") {
+      if (!/^\d+$/.test(portText)) invalidUrl(authorityText);
+      var numeric = Number(portText);
+      if (numeric > 65535) invalidUrl(authorityText);
+      var normalized = String(numeric);
+      port = DEFAULT_PORTS[protocol] === normalized ? "" : normalized;
+    }
+
+    return { username: username, password: password, hostname: hostname, port: port };
+  }
+
+  function makeAuthorityState(protocol, special, isFile, hasAuthority, authText, tail, emptyPathAsSlash) {
+    var authority = authText !== null
+      ? parseAuthority(authText, protocol, special, isFile)
+      : { username: "", password: "", hostname: "", port: "" };
+    var parts = splitQueryHash(tail, special);
+    var pathname = foldUrlPath(parts.path, hasAuthority && (special || parts.path !== ""), isFile);
+    if (hasAuthority && special && !isFile && pathname === "") pathname = "/";
+    if (isFile && pathname === "") pathname = "/";
+    return {
+      protocol: protocol,
+      special: special,
+      isFile: isFile,
+      hasAuthority: hasAuthority,
+      username: authority.username,
+      password: authority.password,
+      hostname: authority.hostname,
+      port: authority.port,
+      pathname: pathname,
+      query: parts.query,
+      hash: parts.hash,
+    };
+  }
+
+  function parseAbsoluteUrl(cleaned) {
+    var match = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(cleaned);
+    if (!match) invalidUrl(cleaned);
+    var protocol = match[1].toLowerCase() + ":";
+    var special = isSpecialProtocol(protocol);
+    var isFile = protocol === "file:";
+    var rest = cleaned.slice(match[0].length);
+
+    if (isFile) {
+      rest = rest.replace(/\\/g, "/");
+      if (rest.slice(0, 2) === "//") {
+        var afterTwo = rest.slice(2);
+        var end = afterTwo.search(/[/?#]/);
+        var authCandidate = end < 0 ? afterTwo : afterTwo.slice(0, end);
+        var tail = end < 0 ? "" : afterTwo.slice(end);
+        if (isDriveLetter(authCandidate)) {
+          // `file://C:/x`: drive letter belongs to the path, not the authority.
+          return makeAuthorityState(protocol, true, true, true, "", "/" + afterTwo, true);
+        }
+        var fileTail = tail === "" || tail.charAt(0) === "/" ? tail : "/" + tail;
+        return makeAuthorityState(protocol, true, true, true, authCandidate, fileTail, true);
+      }
+      // Single leading slash (`file:/x`) or bare path (`file:x`): no authority host.
+      var pathSource = rest.charAt(0) === "/" ? rest : "/" + rest;
+      return makeAuthorityState(protocol, true, true, true, "", pathSource, true);
+    }
+
+    if (special) {
+      rest = rest.replace(/\\/g, "/").replace(/^\/+/, "");
+      var specialEnd = rest.search(/[/?#]/);
+      var specialAuth = specialEnd < 0 ? rest : rest.slice(0, specialEnd);
+      var specialTail = specialEnd < 0 ? "" : rest.slice(specialEnd);
+      return makeAuthorityState(protocol, true, false, true, specialAuth, specialTail, true);
+    }
+
+    if (rest.slice(0, 2) === "//") {
+      var afterSlashes = rest.slice(2);
+      var nonSpecialEnd = afterSlashes.search(/[/?#]/);
+      var nonSpecialAuth = nonSpecialEnd < 0 ? afterSlashes : afterSlashes.slice(0, nonSpecialEnd);
+      var nonSpecialTail = nonSpecialEnd < 0 ? "" : afterSlashes.slice(nonSpecialEnd);
+      return makeAuthorityState(protocol, false, false, true, nonSpecialAuth, nonSpecialTail, false);
+    }
+
+    // Opaque path (`mailto:...`, `data:...`): no authority, opaque pathname.
+    var opaqueParts = splitQueryHash(rest, false);
+    var trailing = opaqueParts.query === null && opaqueParts.hash === null ? opaqueParts.path.replace(/ +$/, "") : opaqueParts.path;
+    return {
+      protocol: protocol,
+      special: false,
+      isFile: false,
+      hasAuthority: false,
+      username: "",
+      password: "",
+      hostname: "",
+      port: "",
+      pathname: percentEncode(trailing, "", true),
+      query: opaqueParts.query,
+      hash: opaqueParts.hash,
+    };
+  }
+
+  function baseAuthorityPrefix(base) {
+    var prefix = base.protocol + "//";
+    if (base.username || base.password) {
+      prefix += base.username + (base.password ? ":" + base.password : "") + "@";
+    }
+    return prefix + base.hostname + (base.port ? ":" + base.port : "");
+  }
+
+  function resolveAgainstBase(input, base) {
+    if (!base.hasAuthority && !base.special) {
+      // Only fragment-only references resolve against opaque bases.
+      if (input.charAt(0) !== "#") invalidUrl(input);
+      var opaqueCopy = copyState(base);
+      opaqueCopy.hash = percentEncode(input.slice(1), " \"<>`", false);
+      return opaqueCopy;
+    }
+
+    if (base.special) input = input.replace(/\\/g, "/");
+
+    if (input === "") {
+      var sameDoc = copyState(base);
+      sameDoc.hash = null;
+      return sameDoc;
+    }
+    if (input.charAt(0) === "#") {
+      var fragCopy = copyState(base);
+      fragCopy.hash = percentEncode(input.slice(1), " \"<>`", false);
+      return fragCopy;
+    }
+    if (input.charAt(0) === "?") {
+      var queryCopy = copyState(base);
+      var qParts = splitQueryHash(input, base.special);
+      queryCopy.query = qParts.query;
+      queryCopy.hash = qParts.hash;
+      return queryCopy;
+    }
+    if (input.slice(0, 2) === "//") {
+      return parseAbsoluteUrl(base.protocol + input);
+    }
+
+    var pathAndMore;
+    var rootRelative = input.charAt(0) === "/";
+    if (base.isFile && !rootRelative && isDriveLetter(input.slice(0, 2))
+        && (input.length === 2 || input.charAt(2) === "/")) {
+      rootRelative = true;
+      input = "/" + input.charAt(0) + ":" + input.slice(2);
+    }
+
+    if (rootRelative) {
+      pathAndMore = input;
+    } else {
+      var dir = base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1);
+      pathAndMore = dir + input;
+    }
+
+    var parts = splitQueryHash(pathAndMore, base.special);
+    var pathname = foldUrlPath(parts.path, base.hasAuthority, base.isFile);
+    if (base.hasAuthority && base.special && pathname === "") pathname = "/";
+
+    return {
+      protocol: base.protocol,
+      special: base.special,
+      isFile: base.isFile,
+      hasAuthority: base.hasAuthority,
+      username: base.username,
+      password: base.password,
+      hostname: base.hostname,
+      port: base.port,
+      pathname: pathname,
+      query: parts.query,
+      hash: parts.hash,
+    };
+  }
+
+  function copyState(state) {
+    return {
+      protocol: state.protocol,
+      special: state.special,
+      isFile: state.isFile,
+      hasAuthority: state.hasAuthority,
+      username: state.username,
+      password: state.password,
+      hostname: state.hostname,
+      port: state.port,
+      pathname: state.pathname,
+      query: state.query,
+      hash: state.hash,
+    };
+  }
+
+  function parseUrlState(value, base) {
+    var input = cleanUrlText(value);
+    var baseState = base === null ? null : parseAbsoluteUrl(cleanUrlText(base));
+    if (baseState === null) return parseAbsoluteUrl(input);
+
+    // A special scheme equal to the base's scheme is a relative reference in WHATWG
+    // (`new URL("file:foo", "file:///a/b.js")` -> `file:///a/foo`, same for `https:foo`).
+    var schemeMatch = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(input);
+    if (schemeMatch) {
+      var schemeProtocol = schemeMatch[1].toLowerCase() + ":";
+      if (baseState.special && schemeProtocol === baseState.protocol) {
+        return resolveAgainstBase(input.slice(schemeMatch[0].length), baseState);
+      }
+      return parseAbsoluteUrl(input);
+    }
+
+    return resolveAgainstBase(input, baseState);
+  }
+
+  function serializeUrl(self) {
+    var out = self._protocol;
+    if (self._hasAuthority) {
+      out += "//";
+      if (self._username || self._password) {
+        out += self._username + (self._password ? ":" + self._password : "") + "@";
+      }
+      out += self._hostname + (self._port ? ":" + self._port : "");
+    }
+    out += self._pathname;
+    if (self._query !== null) out += "?" + self._query;
+    if (self._hash !== null) out += "#" + self._hash;
+    return out;
+  }
+
+  function decodeFormPart(text) {
+    return decodeLenient(text.replace(/\+/g, " "));
+  }
+
+  function encodeFormPart(text) {
+    return encodePiece(text)
+      .replace(/%20/g, "+")
+      .replace(/[!~'()]/g, function (ch) {
+        return "%" + ch.charCodeAt(0).toString(16).toUpperCase();
+      });
+  }
+
+  function URLSearchParamsShim(init, onChange) {
+    this._onChange = typeof onChange === "function" ? onChange : null;
+    this.pairs = [];
+    if (typeof init === "string") {
+      this._parse(init);
+    } else if (Array.isArray(init)) {
+      for (var i = 0; i < init.length; i++) {
+        this.pairs.push([String(init[i][0]), String(init[i][1])]);
+      }
+    } else if (init && typeof init === "object") {
+      var keys = Object.keys(init);
+      for (var k = 0; k < keys.length; k++) {
+        this.pairs.push([String(keys[k]), String(init[keys[k]])]);
+      }
+    }
+  }
+  URLSearchParamsShim.prototype._parse = function (text) {
+    var clean = String(text).replace(/^\?/, "");
+    this.pairs = [];
+    if (clean === "") return;
+    clean.split("&").forEach(function (part) {
+      if (part === "") return;
+      var index = part.indexOf("=");
+      var key = index < 0 ? part : part.slice(0, index);
+      var value = index < 0 ? "" : part.slice(index + 1);
+      this.pairs.push([decodeFormPart(key), decodeFormPart(value)]);
+    }, this);
+  };
+  URLSearchParamsShim.prototype._notify = function () {
+    if (this._onChange) this._onChange();
+  };
   URLSearchParamsShim.prototype.get = function (name) {
-    for (var i = 0; i < this.pairs.length; i++) if (this.pairs[i][0] === name) return this.pairs[i][1];
+    var key = String(name);
+    for (var i = 0; i < this.pairs.length; i++) if (this.pairs[i][0] === key) return this.pairs[i][1];
     return null;
   };
+  URLSearchParamsShim.prototype.getAll = function (name) {
+    var key = String(name);
+    return this.pairs.filter(function (pair) { return pair[0] === key; }).map(function (pair) { return pair[1]; });
+  };
   URLSearchParamsShim.prototype.has = function (name) { return this.get(name) !== null; };
-  URLSearchParamsShim.prototype.append = function (name, value) { this.pairs.push([name, String(value)]); };
+  URLSearchParamsShim.prototype.append = function (name, value) {
+    this.pairs.push([String(name), String(value)]);
+    this._notify();
+  };
   URLSearchParamsShim.prototype.set = function (name, value) {
-    this.remove(name);
-    this.append(name, value);
+    var key = String(name);
+    var val = String(value);
+    var found = false;
+    var next = [];
+    for (var i = 0; i < this.pairs.length; i++) {
+      if (this.pairs[i][0] === key) {
+        if (!found) { next.push([key, val]); found = true; }
+      } else {
+        next.push(this.pairs[i]);
+      }
+    }
+    if (!found) next.push([key, val]);
+    this.pairs = next;
+    this._notify();
   };
-  URLSearchParamsShim.prototype.remove = function (name) {
-    this.pairs = this.pairs.filter(function (pair) { return pair[0] !== name; });
+  URLSearchParamsShim.prototype.delete = function (name) {
+    var key = String(name);
+    this.pairs = this.pairs.filter(function (pair) { return pair[0] !== key; });
+    this._notify();
   };
+  URLSearchParamsShim.prototype.remove = URLSearchParamsShim.prototype.delete;
   URLSearchParamsShim.prototype.toString = function () {
     return this.pairs.map(function (pair) {
-      return encodeURIComponent(pair[0]) + "=" + encodeURIComponent(pair[1]);
+      return encodeFormPart(pair[0]) + "=" + encodeFormPart(pair[1]);
     }).join("&");
   };
-  URLSearchParamsShim.prototype.forEach = function (fn) {
-    this.pairs.forEach(function (pair) { fn(pair[1], pair[0]); });
+  URLSearchParamsShim.prototype.forEach = function (fn, thisArg) {
+    this.pairs.forEach(function (pair) { fn.call(thisArg, pair[1], pair[0], this); }, this);
   };
 
   globalThis.URLSearchParams = URLSearchParamsShim;
 
-  globalThis.URL = function URLShim(value, base) {
-    var text = String(value);
-    if (base && !/^[a-zA-Z]+:/.test(text)) {
-      var baseText = String(base);
-      var prefix = /^[a-zA-Z]+:\/\/[^/]+/.exec(baseText);
-      if (prefix) text = prefix[0] + (text.charAt(0) === "/" ? "" : "/") + text;
+  function URLShim(value, base) {
+    var state = base === undefined
+      ? parseUrlState(String(value), null)
+      : parseUrlState(String(value), String(base));
+    this._applyState(state);
+  }
+
+  URLShim.prototype._applyState = function (state) {
+    this._protocol = state.protocol;
+    this._special = state.special;
+    this._isFile = state.isFile;
+    this._hasAuthority = state.hasAuthority;
+    this._username = state.username;
+    this._password = state.password;
+    this._hostname = state.hostname;
+    this._port = state.port;
+    this._pathname = state.pathname;
+    this._query = state.query;
+    this._hash = state.hash;
+    var self = this;
+    if (!this._searchParams) {
+      this._searchParams = new URLSearchParamsShim(state.query || "", function () {
+        self._query = self._searchParams.pairs.length > 0 ? self._searchParams.toString() : null;
+      });
+    } else {
+      this._searchParams._parse(state.query || "");
     }
-    var match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(text);
-    if (!match) throw new TypeError("Invalid URL: " + text);
-    this.protocol = match[1] + ":";
-    this.hostname = match[2].split(":")[0];
-    this.port = match[2].indexOf(":") >= 0 ? match[2].split(":")[1] : "";
-    this.pathname = match[3] || "/";
-    this.search = match[4] ? "?" + match[4] : "";
-    this.hash = match[5] ? "#" + match[5] : "";
-    this.origin = this.protocol + "//" + match[2];
-    this.searchParams = new URLSearchParamsShim(match[4]);
   };
-  globalThis.URL.prototype.toString = function () {
-    return this.origin + this.pathname + this.search + this.hash;
+
+  function defineUrlProperty(name, get, set) {
+    Object.defineProperty(URLShim.prototype, name, { get: get, set: set, enumerable: true, configurable: true });
+  }
+
+  defineUrlProperty("href", function () { return serializeUrl(this); }, function (value) {
+    this._applyState(parseUrlState(String(value), null));
+  });
+  defineUrlProperty("origin", function () {
+    if (this._special && !this._isFile) return this._protocol + "//" + this._hostname + (this._port ? ":" + this._port : "");
+    return "null";
+  }, undefined);
+  defineUrlProperty("protocol", function () { return this._protocol; }, function (value) {
+    var next = String(value).replace(/:$/, "").toLowerCase();
+    if (!/^[a-z][a-z0-9+.-]*$/.test(next)) return;
+    var nextProtocol = next + ":";
+    var nextSpecial = isSpecialProtocol(nextProtocol);
+    if (nextSpecial !== this._special) return;
+    this._protocol = nextProtocol;
+    this._isFile = nextProtocol === "file:";
+    var defaultPort = DEFAULT_PORTS[nextProtocol];
+    if (defaultPort && this._port === defaultPort) this._port = "";
+  });
+  defineUrlProperty("host", function () {
+    return this._hostname + (this._port ? ":" + this._port : "");
+  }, function (value) {
+    if (!this._hasAuthority || this._isFile) return;
+    var text = String(value);
+    var match = /^([^:]*)(?::(\d*))?$/.exec(text);
+    if (!match) return;
+    var host = this._special ? match[1].toLowerCase() : match[1];
+    if (!host || /[\x00-\x20#/:<>?@[\]\\^|]/.test(host)) return;
+    this._hostname = host;
+    this._port = match[2] !== undefined ? match[2] : "";
+    if (DEFAULT_PORTS[this._protocol] === this._port) this._port = "";
+  });
+  defineUrlProperty("hostname", function () { return this._hostname; }, function (value) {
+    if (!this._hasAuthority || this._isFile) return;
+    var host = String(value);
+    if (host === "" || /[\x00-\x20#/:<>?@[\]\\^|]/.test(host)) return;
+    this._hostname = this._special ? host.toLowerCase() : host;
+  });
+  defineUrlProperty("port", function () { return this._port; }, function (value) {
+    if (!this._hasAuthority || this._isFile) return;
+    var port = String(value);
+    if (port === "") { this._port = ""; return; }
+    if (!/^\d+$/.test(port) || Number(port) > 65535) return;
+    var normalized = String(Number(port));
+    this._port = DEFAULT_PORTS[this._protocol] === normalized ? "" : normalized;
+  });
+  defineUrlProperty("pathname", function () { return this._pathname; }, function (value) {
+    if (!this._hasAuthority && this._special) return;
+    var path = String(value).replace(/^\/+/, "");
+    this._pathname = foldUrlPath((this._hasAuthority || this._isFile ? "/" : "") + path, this._hasAuthority, this._isFile);
+    if (this._isFile && this._pathname === "") this._pathname = "/";
+  });
+  defineUrlProperty("search", function () { return this._query ? "?" + this._query : ""; }, function (value) {
+    var text = String(value);
+    if (text === "" || text === "?") {
+      this._query = text === "?" ? "" : null;
+    } else {
+      this._query = percentEncode(text.replace(/^\?/, ""), this._special ? " \"#<>'" : " \"#<>", false);
+    }
+    this._searchParams._parse(this._query || "");
+  });
+  defineUrlProperty("hash", function () { return this._hash ? "#" + this._hash : ""; }, function (value) {
+    var text = String(value);
+    this._hash = text === "" || text === "#" ? (text === "#" ? "" : null) : percentEncode(text.replace(/^#/, ""), " \"<>`", false);
+  });
+  defineUrlProperty("searchParams", function () { return this._searchParams; }, undefined);
+  defineUrlProperty("username", function () { return this._username; }, function (value) {
+    if (!this._hasAuthority || this._isFile) return;
+    this._username = percentEncode(String(value), " \"#<>?`{}/;=@[\\]^|", false);
+  });
+  defineUrlProperty("password", function () { return this._password; }, function (value) {
+    if (!this._hasAuthority || this._isFile) return;
+    this._password = percentEncode(String(value), " \"#<>?`{}/;=@[\\]^|", false);
+  });
+
+  URLShim.prototype.toString = function () { return serializeUrl(this); };
+  URLShim.prototype.toJSON = function () { return serializeUrl(this); };
+
+  URLShim.canParse = function (value, base) {
+    try {
+      new URLShim(value, base);
+      return true;
+    } catch (_) {
+      return false;
+    }
   };
-  globalThis.URL.prototype.href = function () {
-    return this.toString();
+  URLShim.parse = function (value, base) {
+    try {
+      return base === undefined ? new URLShim(value) : new URLShim(value, base);
+    } catch (_) {
+      return null;
+    }
   };
+
+  globalThis.URL = URLShim;
 
   // ---------------------------------------------------------------- api facade
 
