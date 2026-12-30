@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.2] - 2026-12-30
+
+Patch release of `pi.net` on the upstream `pi` v1.12.0 baseline (`145f6b3a1`).
+
+- **Relative `URL` resolution (issue #10)**: `new URL(relative, base)` now resolves relative references (`../`, `./`, `/path`, `?query`, `#hash`, empty reference, dot segments) against string bases, `URL` instances and `import.meta.url` for `file:` URLs as well as `http(s):` and other hierarchical schemes. `URL` is a pure-JS WHATWG subset in `prelude.js` (string `href` property with setter, `toString()`/`toJSON()`, default-port elision, Windows drive-letter and `localhost` handling), throws catchable JavaScript `TypeError` on invalid inputs or bases, and behaves identically under JIT and Native AOT.
+- **`import.meta.url` and `node:url`**: `import.meta.url` is now a well-formed `file:` URL via `Uri.AbsoluteUri` (`file:///C:/...` on Windows, percent-encoded path segments). `fileURLToPath` follows host-platform rules (Windows drive letters / UNC, POSIX host checks, encoded-separator rejection) and accepts both strings and `URL` instances; `pathToFileURL` returns a real `URL` instance. `fileURLToPath(new URL("../src/shared/package-version.js", import.meta.url).href)` works cross-platform.
+- **Scope**: `URL` parsing does not perform IDNA punycode or full IPv4/IPv6 canonicalization, and `node:*` built-ins outside the bridged list (such as `node:perf_hooks`, which `pi-subagents` 0.91.0 reaches after the URL stage) remain unbridged — see `dotnet-extensions.md`.
+
 ## [1.12.1] - 2026-12-27
 
 Patch release of `pi.net` on the upstream `pi` v1.12.0 baseline (`145f6b3a1`).

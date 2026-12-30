@@ -3,6 +3,17 @@
 All notable changes to `pi.net` — the .NET 8/9/10/11 port of [pi](https://github.com/earendil-works/pi) — are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions track the upstream `packages/*` release line.
 
+## [1.12.2] - 2026-12-30
+
+`pi.net` 补丁版本：上游基线仍为 `pi` v1.12.0（`145f6b3a1`），修复 issue #10（JS 扩展宿主 `new URL(relative, fileBase)` 报 `Invalid URL`，阻止依赖相对 `file:` URL 的扩展加载），
+包版本由 `1.12.1` 升至 `1.12.2`。
+
+- **`new URL` 相对基址解析**（[#10](https://github.com/AIDotNet/pi.net/issues/10)）：`prelude.js` 的 `URL` shim 重写为纯 JS WHATWG 子集，支持字符串基址、`URL` 实例基址与 `import.meta.url` 基址下的相对解析（`../`、`./`、`/path`、`?query`、`#hash`、空引用）、`.`/`..`（含 `%2e`）点段折叠、Windows 盘符根保护、`localhost` 折叠、默认端口省略及非特殊/不透明路径；`href` 修正为字符串属性（含 setter）并提供 `toString()` / `toJSON()`，非法输入或非法基址抛可被 JS `try/catch` 捕获的 `TypeError`。纯 JS 实现不依赖 CLR 反射桥接，JIT 与 Native AOT 行为一致。
+- **`import.meta.url` 与 `node:url`**：`import.meta.url` 改用 `Uri.AbsoluteUri` 生成标准 `file:` URL（Windows 输出 `file:///C:/...` 而非把盘符当作 authority，路径特殊字符正确百分号编码）；`fileURLToPath` 按宿主平台处理盘符、UNC、`localhost` 与编码分隔符拒绝并支持直接传入 `URL` 实例，`pathToFileURL` 返回真实 `URL` 实例。`fileURLToPath(new URL("../src/shared/package-version.js", import.meta.url).href)` 在 Windows / macOS / Linux 均可正确解析。
+- **边界与文档**：更新 `Assets/docs/dotnet-extensions.md` 与 `docs/plugin-integration.md`，明确 `URL` 支持子集（未做 IDNA punycode 与完整 IPv4/IPv6 规范化）与未桥接 `node:*` 模块边界（实测 `pi-subagents@0.91.0` 已通过 URL 与版本文件读取阶段，继续加载时停在未桥接的 `node:perf_hooks`）。
+- **回归测试**：`JsExtensionTests` 新增 2 个用例（含 issue #10 `.pi/settings.json` + `packages` + `DefaultResourceLoader` 最小复现与工具注册验证，以及字符串基址 / `import.meta.url` 基址 / 属性与异常语义断言）。
+- **verified**：`dotnet build Pi.slnx -c Release`（net8/9/10/11 全 TFM）0 警告 0 错误；`scripts/gate-tests.sh Release` 在 net10.0 与 net8.0 上 11 个门禁工程全绿；`dotnet pack` 产出 13 个 `1.12.2` 包且包内包含新版 `prelude.js` / `node-builtins.js`；Native AOT（net10.0 win-x64）publish + `verify-aot.py` 52/52 对拍通过、原生 AOT 下 `new URL(rel, import.meta.url)` + `fileURLToPath` 复现插件实测加载并注册命令成功；版本三处为 `1.12.2`（CLI `--version` 实测一致）。
+
 ## [1.12.1] - 2026-12-27
 
 `pi.net` 补丁版本：上游基线仍为 `pi` v1.12.0（`145f6b3a1`），修复 issue #9（JS 扩展入口顶层 `await` 与动态 `import()` 加载失败），
